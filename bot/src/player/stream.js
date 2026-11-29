@@ -51,10 +51,24 @@ function buildFilters({ gain = 0, cuts = [], audioStart = 0 }) {
 }
 
 // Spawns ffmpeg; returns { process, stream } where stream is raw s16le PCM
-function createPcmStream(audioUrl, { audioStart = 0, gain = 0, cuts = [] } = {}) {
+// Browser identity used when yt-dlp didn't give one: YouTube answers 403 to some default
+// User-Agents (curl's for sure; ffmpeg's "Lavf" is not guaranteed to pass either).
+const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+
+// ffmpeg arguments that send the same HTTP headers yt-dlp used to get the URL
+function headerArgs(headers = {}) {
+  const ua = headers['User-Agent'] || DEFAULT_UA
+  const rest = Object.entries(headers)
+    .filter(([k, v]) => k.toLowerCase() !== 'user-agent' && v && !/[\r\n]/.test(`${k}${v}`))
+    .map(([k, v]) => `${k}: ${v}\r\n`).join('')
+  return ['-user_agent', ua, ...(rest ? ['-headers', rest] : [])]
+}
+
+function createPcmStream(audioUrl, { audioStart = 0, gain = 0, cuts = [], headers = {} } = {}) {
   const filters = buildFilters({ gain, cuts, audioStart })
   const args = [
     '-hide_banner', '-loglevel', 'error', '-nostdin',
+    ...headerArgs(headers),
     '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '5',
     ...(audioStart > 0 ? ['-ss', audioStart.toFixed(3)] : []),
     '-i', audioUrl,
@@ -75,4 +89,4 @@ function createPcmStream(audioUrl, { audioStart = 0, gain = 0, cuts = [] } = {})
   return { process: proc, stream: proc.stdout }
 }
 
-module.exports = { normalizeCuts, playableDuration, playableToAudio, buildFilters, createPcmStream }
+module.exports = { normalizeCuts, playableDuration, playableToAudio, buildFilters, headerArgs, createPcmStream }

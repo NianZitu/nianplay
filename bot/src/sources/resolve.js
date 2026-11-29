@@ -17,7 +17,7 @@ const videoItem = (e, source = 'youtube') => ({
 // Keeps the audio URL that came with the info JSON, so playback doesn't need another yt-dlp call
 function withStream(item, data) {
   const streamUrl = ytdlp.audioUrlOf(data)
-  return streamUrl ? { ...item, streamUrl, streamUrlAt: Date.now(), streamDuration: Number(data.duration) || 0 } : item
+  return streamUrl ? { ...item, streamUrl, streamUrlAt: Date.now(), streamDuration: Number(data.duration) || 0, streamHeaders: data.http_headers || {} } : item
 }
 const AUDIO = { format: ytdlp.AUDIO_FORMAT }
 
@@ -121,7 +121,7 @@ async function findOnYoutubeMusic(item) {
     const data = await ytdlp.info(r.url, AUDIO)                  // details + audio URL in one call
     const duration = Number(data.duration) || 0
     if (item.duration && duration && Math.abs(duration - item.duration) > MUSIC_MAX_DIFF) continue
-    return { url: canonicalUrl(data.webpage_url || r.url), title: data.title || r.title, duration, streamUrl: ytdlp.audioUrlOf(data) }
+    return { url: canonicalUrl(data.webpage_url || r.url), title: data.title || r.title, duration, streamUrl: ytdlp.audioUrlOf(data), headers: data.http_headers || {} }
   }
   return null
 }

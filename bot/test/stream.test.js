@@ -1,0 +1,15 @@
+const test = require('node:test')
+const assert = require('node:assert')
+const { headerArgs } = require('../src/player/stream')
+
+test('ffmpeg gets the HTTP headers yt-dlp used (and a browser User-Agent by default)', () => {
+  const args = headerArgs({ 'User-Agent': 'Mozilla/5.0 Test', 'Accept-Language': 'en-us', 'Sec-Fetch-Mode': 'navigate' })
+  assert.deepStrictEqual(args.slice(0, 2), ['-user_agent', 'Mozilla/5.0 Test'])
+  assert.strictEqual(args[2], '-headers')
+  assert.strictEqual(args[3], 'Accept-Language: en-us\r\nSec-Fetch-Mode: navigate\r\n')
+  const def = headerArgs({})
+  assert.strictEqual(def[0], '-user_agent')
+  assert.match(def[1], /^Mozilla\/5\.0/)
+  assert.strictEqual(def.length, 2)
+  assert.ok(!headerArgs({ 'X-Bad': 'a\r\nInjected: 1' }).includes('-headers'), 'no header injection')
+})

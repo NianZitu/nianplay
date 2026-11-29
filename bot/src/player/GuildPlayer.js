@@ -247,11 +247,11 @@ class GuildPlayer {
       item.url = found.url
       item.resolvedTitle = found.title
       if (!item.duration) item.duration = found.duration
-      if (found.streamUrl) Object.assign(item, { streamUrl: found.streamUrl, streamUrlAt: Date.now(), streamDuration: found.duration || 0 })
+      if (found.streamUrl) Object.assign(item, { streamUrl: found.streamUrl, streamUrlAt: Date.now(), streamDuration: found.duration || 0, streamHeaders: found.headers || {} })
     }
     if (!this._isReady(item)) {
-      const { url, duration } = await ytdlp.streamInfo(item.url)
-      Object.assign(item, { streamUrl: url, streamUrlAt: Date.now(), streamDuration: duration })
+      const { url, duration, headers } = await ytdlp.streamInfo(item.url)
+      Object.assign(item, { streamUrl: url, streamUrlAt: Date.now(), streamDuration: duration, streamHeaders: headers })
     }
   }
 
@@ -282,7 +282,7 @@ class GuildPlayer {
     const audioStart = cuts.length ? playableToAudio(seek, cuts) : seek
 
     this._killFfmpeg()
-    const { process: proc, stream } = createPcmStream(item.streamUrl, { audioStart, gain, cuts })
+    const { process: proc, stream } = createPcmStream(item.streamUrl, { audioStart, gain, cuts, headers: item.streamHeaders })
     this.ffmpeg = proc
 
     const resource = createAudioResource(stream, { inputType: StreamType.Raw, inlineVolume: true, metadata: item })

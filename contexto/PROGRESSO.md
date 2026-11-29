@@ -24,6 +24,12 @@ então "3 falhas seguidas" nunca disparava → pulos infinitos quando todos os s
   (o `playIndex` trata), com checagem logo após o início; `return await` nas novas tentativas.
 - Log `Áudio de "X" foi interrompido (motivo do ffmpeg)` para descobrir a causa na VPS.
 Testes 23/23 (6 novos de fim de faixa). Causa de as URLs morrerem na VPS ainda não confirmada (suspeita: IPv6 vs IPv4).
+**Diagnóstico seguinte:** na VPS o endereço vem amarrado ao IPv6 (`ip=2a02:4780:...`, cliente `c=TVHTML5`) e o `curl`
+deu 403 por IPv4 e IPv6. Aqui no PC o mesmo teste deu 403 com o User-Agent padrão do curl e 206 com um de navegador →
+o googlevideo recusa User-Agents de ferramentas. O ffmpeg mandava o dele ("Lavf"). Correção: `ytdlp.streamInfo` usa
+`-J` e devolve também `http_headers`; o bot guarda `streamHeaders` e o ffmpeg recebe `-user_agent` + `-headers`
+(`headerArgs`, com User-Agent de navegador por padrão e sem quebras de linha). Testado: música inteira (213/213 s,
+saída 0) e seek. Testes 24/24.
 
 ---
 

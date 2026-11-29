@@ -95,12 +95,13 @@ async function streamUrl(videoUrl) {
   return url
 }
 
-// Audio URL + the real duration of that audio (seconds, 0 if unknown) in one call
+// Audio URL + the real duration of that audio + the HTTP headers yt-dlp used, in one call.
+// The headers matter: googlevideo answers 403 to some default User-Agents (curl, possibly ffmpeg's).
 async function streamInfo(videoUrl) {
-  const out = await run(['-f', AUDIO_FORMAT, '--no-playlist', '--print', '%(duration)s', '--print', '%(url)s', videoUrl])
-  const [dur, url] = out.trim().split(/\r?\n/)
-  if (!/^https?:\/\//.test(url || '')) throw new Error('yt-dlp não retornou um endereço de áudio')
-  return { url, duration: Number(dur) || 0 }
+  const data = await info(videoUrl, { format: AUDIO_FORMAT })
+  const url = audioUrlOf(data)
+  if (!url) throw new Error('yt-dlp não retornou um endereço de áudio')
+  return { url, duration: Number(data.duration) || 0, headers: data.http_headers || {} }
 }
 
 module.exports = { run, info, audioUrlOf, search, searchMusic, streamUrl, streamInfo, AUDIO_FORMAT }
