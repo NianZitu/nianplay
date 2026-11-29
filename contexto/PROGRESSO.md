@@ -6,6 +6,27 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Bot — 28/11/2026 — Músicas pulando sozinhas / loop infinito de pulos
+
+**Relato:** o bot entrava na call, começava uma música e pulava para a próxima, que pulava antes de tocar, sem parar;
+e às vezes pulava músicas no meio.
+**Causa:** o evento Idle do player (o áudio parou) sempre avançava a fila, sem distinguir fim real de áudio cortado
+pelo YouTube (URL morta/bloqueada, conexão derrubada). E `failures` zerava sempre que uma faixa chegava a começar,
+então "3 falhas seguidas" nunca disparava → pulos infinitos quando todos os streams morriam.
+**Correção (`bot/src/player/GuildPlayer.js`):**
+- `_onTrackEnd`: só é fim se tocou até perto do fim (`END_TOLERANCE` 8 s) da duração REAL do áudio do YouTube
+  (`streamDuration`, via `ytdlp.streamInfo` = `--print duration --print url`; não a do Spotify/NianPlay) e o ffmpeg
+  saiu com código 0. Senão: URL nova e continua do mesmo ponto (`playIndex(..., { seek, resume })`, até 2 vezes);
+  depois avisa e pula.
+- `failures` só zera quando uma faixa termina de verdade; `_countFailure` para a reprodução após 3 faixas seguidas.
+- Início: se o ffmpeg morre antes do áudio começar, falha na hora (antes esperava 15 s em silêncio); uma nova tentativa
+  com URL nova antes de contar como falha (URL pré-carregada pode ter morrido). Idle durante o carregamento é ignorado
+  (o `playIndex` trata), com checagem logo após o início; `return await` nas novas tentativas.
+- Log `Áudio de "X" foi interrompido (motivo do ffmpeg)` para descobrir a causa na VPS.
+Testes 23/23 (6 novos de fim de faixa). Causa de as URLs morrerem na VPS ainda não confirmada (suspeita: IPv6 vs IPv4).
+
+---
+
 ## Bot — 23/11/2026 — Spotify: links do celular e faixa certa pelo YouTube Music
 
 **Pedido:** o bot não aceitava links do Spotify; o usuário queria tocar "direto do Spotify" para não errar a música

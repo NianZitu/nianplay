@@ -15,6 +15,8 @@ const { shuffleArray, groupedShuffle, hasGroups } = require('../queue/grouping')
 
 const STREAM_URL_TTL = 3 * 60 * 60 * 1000   // YouTube audio URLs expire after ~6h
 const MAX_CONSECUTIVE_FAILURES = 3
+const MAX_STREAM_RETRIES = 2                 // fresh URL + resume when YouTube cuts the audio
+const END_TOLERANCE = 8                      // seconds before the end that still count as "finished"
 
 class GuildPlayer {
   constructor(guild, { onEvent }) {
@@ -40,12 +42,12 @@ class GuildPlayer {
       // Only a track that really ended advances the queue. When a resource is replaced (seek,
       // skip, /stop) the one that went idle is no longer this.resource.
       if (!old.resource || old.resource !== this.resource) return
-      this._advance()
+      // Still starting: a stream that dies before playing is handled by playIndex (retry/skip)
+      if (this.loading) return
+      this._onTrackEnd(old.resource).catch(err => console.error(`[${guild.name}] Erro ao avançar:`, err))
     })
-    this.player.on('error', err => {
-      console.error(`[${guild.name}] Erro de áudio:`, err.message)
-      this.onEvent('error', { message: `Erro ao tocar **${this.current?.title || 'faixa'}**: ${err.message}` })
-    })
+    // The resource then goes Idle and _onTrackEnd decides (retry or skip) — no message here
+    this.player.on('error', err => console.error(`[${guild.name}] Erro de áudio:`, err.message))
   }
 
   // Changing the loop mode can change which track comes next
@@ -124,7 +126,8 @@ class GuildPlayer {
     return { added: toAdd.length, truncated }
   }
 
-  async playIndex(i, { seek = 0 } = {}) {
+  // `resume` = retry after the audio was cut: continue silently (no new "Tocando agora")
+  async playIndex(i, { seek = 0, resume = false } = {}) {
     if (i < 0 || i >= this.queue.length) return this._finish()
     clearTimeout(this.idleTimer)
     this.index = i
@@ -133,25 +136,86 @@ class GuildPlayer {
     try {
       await this._ensurePlayable(item)
       await this._startStream(item, seek)
-      this.failures = 0
-      if (!seek) this.onEvent('nowPlaying', { item })
+      // `failures` is NOT reset here: a track that starts and dies right away must still count.
+      // It is reset when a track plays to the end (_onTrackEnd).
+      item._freshRetry = false
+      if (!seek && !resume) this.onEvent('nowPlaying', { item })
       this.prefetchNext()
-    } catch (err) {
-      this.failures++
-      console.warn(`[${this.guild.name}] Falha em "${item.title}":`, err.message)
-      this.onEvent('error', { message: `Não consegui tocar **${item.title}**: ${err.message}` })
-      if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
-        this.failures = 0
-        this.onEvent('error', { message: `${MAX_CONSECUTIVE_FAILURES} faixas seguidas falharam — reprodução parada. Use /play ou /skip para continuar.` })
-        this.loading = false
-        this.player.stop(true)
-        return
-      }
+      // The audio may already have ended while we were still 'loading' (Idle was ignored then)
       this.loading = false
-      return this._advance({ fromError: true })
+      if (this.player.state.status === AudioPlayerStatus.Idle && this.resource) {
+        this._onTrackEnd(this.resource).catch(e => console.error(`[${this.guild.name}] Erro ao avançar:`, e))
+      }
+    } catch (err) {
+      console.warn(`[${this.guild.name}] Falha em "${item.title}":`, err.message)
+      // The audio URL may have died since it was prepared (prefetch, earlier play): one more try
+      // with a fresh one before calling it a failure
+      if (item.streamUrl && !item._freshRetry) {
+        item._freshRetry = true
+        item.streamUrl = null
+        this.loading = false
+        return await this.playIndex(i, { seek, resume })
+      }
+      item._freshRetry = false
+      this.onEvent('error', { message: `Não consegui tocar **${item.title}**: ${err.message}` })
+      this.loading = false
+      if (this._countFailure()) return
+      return await this._advance({ fromError: true })
     } finally {
       this.loading = false
     }
+  }
+
+  // One more failed track; after MAX_CONSECUTIVE_FAILURES playback stops (returns true) instead
+  // of running through the whole queue.
+  _countFailure() {
+    this.failures++
+    if (this.failures < MAX_CONSECUTIVE_FAILURES) return false
+    this.failures = 0
+    this.onEvent('error', { message: `${MAX_CONSECUTIVE_FAILURES} faixas seguidas falharam — reprodução parada. Use /play ou /skip para continuar.` })
+    this.resource = null          // the Idle that follows must not advance
+    this.player.stop(true)
+    this._killFfmpeg()
+    return true
+  }
+
+  // The audio of the current track stopped. It only counts as "finished" if it played (almost)
+  // to the end and ffmpeg exited cleanly. Otherwise YouTube cut the stream (expired/blocked URL,
+  // dropped connection): get a fresh URL and continue from the same point, a few times, before
+  // giving up on the track. Before this, any stop counted as the end → tracks skipped by
+  // themselves, and a queue whose streams all died skipped forever.
+  async _onTrackEnd(res) {
+    const item = res.metadata
+    // ffmpeg reports its exit a moment after the audio stops
+    if (res.ffmpeg && res.exitCode === undefined) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 1500)
+        res.ffmpeg.once('close', () => { clearTimeout(timer); resolve() })
+      })
+    }
+    if (res !== this.resource) return          // skip/seek/stop happened meanwhile
+
+    const played = this.seekOffset + res.playbackDuration / 1000
+    const expected = res.expectedEnd || 0
+    const badExit = res.exitCode !== undefined && res.exitCode !== null && res.exitCode !== 0
+    const cutShort = expected > 0 && played < expected - END_TOLERANCE
+    if (!badExit && !cutShort) {
+      item._retries = 0
+      this.failures = 0
+      return this._advance()
+    }
+
+    const why = res.ffmpegError || (cutShort ? `parou em ${Math.round(played)}s de ${Math.round(expected)}s` : `ffmpeg saiu com código ${res.exitCode}`)
+    console.warn(`[${this.guild.name}] Áudio de "${item.title}" foi interrompido (${why})`)
+    item.streamUrl = null                      // the URL is probably dead: fetch a new one
+    item._retries = (item._retries || 0) + 1
+    if (item._retries <= MAX_STREAM_RETRIES) {
+      return this.playIndex(this.index, { seek: played > 3 ? Math.floor(played) : 0, resume: true })
+    }
+    item._retries = 0
+    this.onEvent('error', { message: `**${item.title}** parou de tocar (o YouTube cortou o áudio) — indo para a próxima.` })
+    if (this._countFailure()) return
+    return this._advance({ fromError: true })
   }
 
   // Search query → YouTube video; video → direct audio URL (both cached on the item).
@@ -183,11 +247,11 @@ class GuildPlayer {
       item.url = found.url
       item.resolvedTitle = found.title
       if (!item.duration) item.duration = found.duration
-      if (found.streamUrl) { item.streamUrl = found.streamUrl; item.streamUrlAt = Date.now() }
+      if (found.streamUrl) Object.assign(item, { streamUrl: found.streamUrl, streamUrlAt: Date.now(), streamDuration: found.duration || 0 })
     }
     if (!this._isReady(item)) {
-      item.streamUrl = await ytdlp.streamUrl(item.url)
-      item.streamUrlAt = Date.now()
+      const { url, duration } = await ytdlp.streamInfo(item.url)
+      Object.assign(item, { streamUrl: url, streamUrlAt: Date.now(), streamDuration: duration })
     }
   }
 
@@ -220,16 +284,29 @@ class GuildPlayer {
     this._killFfmpeg()
     const { process: proc, stream } = createPcmStream(item.streamUrl, { audioStart, gain, cuts })
     this.ffmpeg = proc
-    // An expired/blocked audio URL fails right away: drop it so the next try gets a fresh one
-    proc.once('close', code => { if (code && code !== 255 && this.resource?.playbackDuration < 2000) item.streamUrl = null })
 
     const resource = createAudioResource(stream, { inputType: StreamType.Raw, inlineVolume: true, metadata: item })
+    // How ffmpeg ended tells a finished track from a cut stream (see _onTrackEnd)
+    resource.ffmpeg = proc
+    proc.once('close', code => { resource.exitCode = code; resource.ffmpegError = proc.lastError() })
+    // Where this audio really ends (playable timeline). The length of the YouTube audio is used, not
+    // the Spotify/NianPlay one: a video with an intro is longer, an edit can be shorter.
+    const audioLen = item.streamDuration || item.duration || 0
+    resource.expectedEnd = cuts.length ? playableDuration(audioLen, normalizeCuts(item.cuts, audioLen)) : audioLen
     resource.volume.setVolume(this.volume / 100)
     this.resource = resource
     this.seekOffset = seek
     this.player.play(resource)
-    await entersState(this.player, AudioPlayerStatus.Playing, 15000).catch(() => {
-      throw new Error(proc.lastError() || proc.spawnError?.message || 'o áudio não começou a tocar')
+    // Wait for the audio to start — but a dead URL makes ffmpeg give up in a few seconds: fail
+    // right then instead of waiting the whole timeout in silence.
+    await new Promise((resolve, reject) => {
+      const fail = () => reject(new Error(proc.lastError() || proc.spawnError?.message || 'o áudio não começou a tocar'))
+      const onClose = code => { if (code !== 0) fail() }
+      proc.once('close', onClose)
+      entersState(this.player, AudioPlayerStatus.Playing, 15000).then(
+        () => { proc.off('close', onClose); resolve() },
+        () => { proc.off('close', onClose); fail() },
+      )
     })
   }
 

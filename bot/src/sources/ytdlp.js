@@ -95,4 +95,12 @@ async function streamUrl(videoUrl) {
   return url
 }
 
-module.exports = { run, info, audioUrlOf, search, searchMusic, streamUrl, AUDIO_FORMAT }
+// Audio URL + the real duration of that audio (seconds, 0 if unknown) in one call
+async function streamInfo(videoUrl) {
+  const out = await run(['-f', AUDIO_FORMAT, '--no-playlist', '--print', '%(duration)s', '--print', '%(url)s', videoUrl])
+  const [dur, url] = out.trim().split(/\r?\n/)
+  if (!/^https?:\/\//.test(url || '')) throw new Error('yt-dlp não retornou um endereço de áudio')
+  return { url, duration: Number(dur) || 0 }
+}
+
+module.exports = { run, info, audioUrlOf, search, searchMusic, streamUrl, streamInfo, AUDIO_FORMAT }

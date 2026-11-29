@@ -6,6 +6,7 @@ const { GuildPlayer } = require('../src/player/GuildPlayer')
 // yt-dlp stub: counts calls, resolves after a short delay (the real one takes seconds)
 const calls = []
 ytdlp.streamUrl = async (url) => { calls.push(url); await new Promise(r => setTimeout(r, 20)); return `https://audio.test/${url.slice(-11)}` }
+ytdlp.streamInfo = async (url) => ({ url: await ytdlp.streamUrl(url), duration: 200 })
 
 // Player without Discord: playback is stubbed, only the queue logic is exercised
 function makePlayer() {
@@ -134,4 +135,68 @@ test('seekBy moves from the current position, clamps at 0 and skips past the end
   assert.ok(skipped)
   cur.streamUrl = null
   assert.strictEqual(await p.seekBy(10), false, 'still loading')
+})
+
+// ── End of a track: finished vs. audio cut by YouTube ──
+function endPlayer() {
+  const events = []
+  const p = new GuildPlayer({ name: 'test', id: '1' }, { onEvent: (type, data) => events.push({ type, ...data }) })
+  const played = []
+  p.playIndex = async function (i, opts = {}) { this.index = i; played.push({ i, ...opts }) }
+  p.player.stop = () => {}
+  p.queue = [item('a'), item('b'), item('c'), item('d')]
+  p.index = 0
+  // A resource that played `secs` seconds of an audio `len` seconds long; ffmpeg exited with `code`
+  p.fakeEnd = (secs, len, code) => {
+    const res = { metadata: p.current, playbackDuration: secs * 1000, expectedEnd: len, exitCode: code }
+    p.resource = res
+    p.seekOffset = 0
+    return p._onTrackEnd(res)
+  }
+  return { p, events, played }
+}
+
+test('a track that played to the end advances normally', async () => {
+  const { p, played, events } = endPlayer()
+  await p.fakeEnd(198, 200, 0)
+  assert.deepStrictEqual(played, [{ i: 1 }])
+  assert.strictEqual(events.length, 0)
+})
+
+test('audio cut in the middle resumes the same track from where it stopped, with a fresh URL', async () => {
+  const { p, played } = endPlayer()
+  p.current.streamUrl = 'https://dead.test'
+  await p.fakeEnd(95.6, 200, 1)
+  assert.deepStrictEqual(played, [{ i: 0, seek: 95, resume: true }])
+  assert.strictEqual(p.current.streamUrl, null, 'dead URL dropped')
+})
+
+test('a track whose audio keeps dying is skipped after the retries, with a message', async () => {
+  const { p, played, events } = endPlayer()
+  await p.fakeEnd(1, 200, 1)          // retry 1
+  await p.fakeEnd(1, 200, 1)          // retry 2
+  await p.fakeEnd(1, 200, 1)          // gives up → next track
+  assert.deepStrictEqual(played.map(x => x.i), [0, 0, 1])
+  assert.ok(events.some(e => e.type === 'error' && /parou de tocar/.test(e.message)))
+})
+
+test('when every stream dies, playback stops after 3 tracks instead of skipping forever', async () => {
+  const { p, played, events } = endPlayer()
+  for (let n = 0; n < 9; n++) await p.fakeEnd(0.5, 200, 1)   // 3 tries per track × 3 tracks
+  assert.ok(events.some(e => /3 faixas seguidas falharam/.test(e.message)), 'stopped with a message')
+  assert.strictEqual(played.filter(x => !x.resume).length, 2, 'only moved on twice, then stopped')
+  assert.strictEqual(p.resource, null)
+})
+
+test('a clean exit long before the end also counts as a cut (YouTube closed the connection)', async () => {
+  const { p, played } = endPlayer()
+  await p.fakeEnd(30, 200, 0)
+  assert.deepStrictEqual(played, [{ i: 0, seek: 30, resume: true }])
+})
+
+test('a finished track resets the failure counter', async () => {
+  const { p } = endPlayer()
+  p.failures = 2
+  await p.fakeEnd(200, 200, 0)
+  assert.strictEqual(p.failures, 0)
 })

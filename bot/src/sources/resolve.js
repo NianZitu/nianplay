@@ -17,7 +17,7 @@ const videoItem = (e, source = 'youtube') => ({
 // Keeps the audio URL that came with the info JSON, so playback doesn't need another yt-dlp call
 function withStream(item, data) {
   const streamUrl = ytdlp.audioUrlOf(data)
-  return streamUrl ? { ...item, streamUrl, streamUrlAt: Date.now() } : item
+  return streamUrl ? { ...item, streamUrl, streamUrlAt: Date.now(), streamDuration: Number(data.duration) || 0 } : item
 }
 const AUDIO = { format: ytdlp.AUDIO_FORMAT }
 
