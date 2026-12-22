@@ -45,8 +45,9 @@ na ordem padrão a partir dele. Deve começar por aquele grupo e seguir aleatór
 `renderer/store/PlayerContext.jsx`, `renderer/pages/PlaylistDetailPage.jsx`, `renderer/data/updateLogs.js`, `package.json`.
 
 ### Status
-- Código ✅ · `vite build` ✅ · instalador `dist-electron\NianPlay Setup 1.1.30.exe` + portátil gerados (não publicado, sem commit)
+- Código ✅ · `vite build` ✅ · instalador `dist-electron\NianPlay Setup 1.1.30.exe` + portátil gerados — publicado no GitHub Releases em 22/12/2026 (instalador gerado a partir da `main`)
 - Pendente: teste manual do usuário no app real.
+- A partir daqui, toda versão nova do desktop é publicada para todos (pedido do usuário).
 
 ---
 
