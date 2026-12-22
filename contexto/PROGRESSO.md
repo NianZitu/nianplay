@@ -6,6 +6,61 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Mobile 0.5.2 — 22/12/2026 — Aleatório a partir de um grupo (Android e iPhone)
+
+Mesma correção da 1.1.30 do desktop (NianTask #124, entrada abaixo) no app do celular, que tem lógica própria de fila:
+- `mobile/src/ui/queue.js`: `buildGroupedQueue(tracks, groups, shuffleGroups, firstGroupId)`.
+- `mobile/src/ui/screens/Collection.jsx`: `playGroup` usa a fila embaralhada quando o aleatório está ligado e marca
+  `groupShuffle` no player (ao reabrir a playlist ou o app, o botão de aleatório continua aceso).
+- Testado no navegador (4 grupos + 4 avulsas): 6/6 cliques começam pelo grupo, grupos inteiros, 6 ordens diferentes;
+  com o aleatório desligado, ordem normal. Não testado em aparelho real.
+
+---
+
+## 1.1.30 — 22/12/2026 — Aleatório a partir de um grupo (NianTask #124)
+
+**Pedido (NianTask, requisito 124):** com a playlist no aleatório e os grupos ativos, clicar num grupo tocava a playlist
+na ordem padrão a partir dele. Deve começar por aquele grupo e seguir aleatório com os demais.
+
+### Causa
+- `handlePlayGroup` (PlaylistDetailPage) sempre usava `buildGroupedQueue(false)` (ordem padrão) e `setShuffle(false)`.
+- Além disso, o "Aleatório" da playlist com grupos embaralha a **fila** por grupo e deixa o shuffle do player
+  desligado (para não quebrar os grupos) — então o app nem sabia que estava "no aleatório" e o ícone ficava apagado.
+
+### O que mudou
+- `PlayerContext`: novo estado `groupShuffle` (+ `setGroupShuffle`) = "a fila atual foi embaralhada por grupos".
+  O `shuffle` exposto aos componentes passa a ser `shuffle || groupShuffle` (ícone aceso). `playTrack` com fila nova
+  zera o `groupShuffle` (quem embaralhou por grupo marca de novo logo depois). `setShuffle(false)` também o zera;
+  `setShuffle(true)` com `groupShuffle` ativo não faz nada (já está embaralhado, não embaralha faixa a faixa por cima).
+  Salvo/restaurado com a sessão do player (`groupShuffle` em `player_session.json → state`).
+- `PlaylistDetailPage`: `buildGroupedQueue(shuffleGroups, firstGroupId)` — no modo embaralhado, o grupo escolhido vai
+  para o início e o resto continua aleatório (avulsas espalhadas como antes). `handlePlayGroup`: se o aleatório estiver
+  ligado (por grupo ou pelo ícone do player), monta essa fila e marca `groupShuffle`; senão, comportamento antigo.
+  O primeiro item do grupo agora é a primeira faixa do segmento ordenado (antes exigia `group_position === 0`).
+  `handleShuffle` (botão "Aleatório" com grupos) marca `groupShuffle`.
+
+### Testes (navegador, `window.electron` simulado: 4 grupos de 3/2/2/2 faixas + 4 avulsas)
+- Aleatório desligado, grupo C → `C1 C2 D1 D2 U1..U4 A1..A3 B1 B2` (igual a antes) ✅
+- "Aleatório" da playlist → ícone do player aceso ✅; 8 cliques em grupos (C, A, D, B ×2): todos começam pelo grupo
+  clicado, todas as 13 faixas uma vez, cada grupo inteiro e em ordem, resto em 8 ordens diferentes ✅
+- Desligar pelo ícone → grupo B volta à ordem padrão ✅ · ligar pelo ícone com fila normal → grupo D começa a fila
+  embaralhada por grupo ✅ · "Reproduzir" desliga o modo e toca em ordem ✅
+- `vite build` ✅ · sem erros de React no console (só falha de carregar o áudio simulado, esperado fora do Electron)
+
+### Não feito (registrado no NianTask como bug)
+- Ligar o aleatório **pelo ícone do player** com grupos ativos embaralha faixa a faixa e quebra os grupos da fila atual
+  (comportamento antigo do player, que não conhece os grupos). Clicar num grupo depois disso já monta a fila certa.
+- Clicar numa **faixa** com o aleatório ligado continua tocando em ordem a partir dela (fora do pedido).
+
+### Arquivos
+`renderer/store/PlayerContext.jsx`, `renderer/pages/PlaylistDetailPage.jsx`, `renderer/data/updateLogs.js`, `package.json`.
+
+### Status
+- Código ✅ · `vite build` ✅ · instalador `dist-electron\NianPlay Setup 1.1.30.exe` + portátil gerados (não publicado, sem commit)
+- Pendente: teste manual do usuário no app real.
+
+---
+
 ## Mobile 0.5.1 — 18/11/2026 — Comunidade também no iPhone
 
 Pedido do usuário (tinha esquecido de citar). A aba Comunidade deixou de ser só do Android (`TABS` em `MiniPlayer.jsx`);

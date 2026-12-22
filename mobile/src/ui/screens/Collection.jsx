@@ -104,14 +104,16 @@ export default function Collection({ page }) {
   const contextActive = current && current.type === context.type && (current.id || current.name) === (context.id || context.name)
     && playableQueue.some(t => t.id === player.currentTrack?.id)
 
-  // Same as the desktop's handlePlayGroup: the whole playlist in group order, from this group's first song
+  // Same as the desktop's handlePlayGroup: the whole playlist from this group's first song, in group
+  // order — or, with shuffle on, this group first and then the others shuffled
   function playGroup(group) {
-    const q = buildGroupedQueue(baseTracks, groups, false).filter(isPlayable)
+    const q = buildGroupedQueue(baseTracks, groups, shuffleMode, group.id).filter(isPlayable)
     const first = q.find(t => t.group_id === group.id)
     if (!first) { shell.toast(`Nenhuma música deste grupo está neste ${DEVICE}.`, false); return }
     player.setGroupsEnabled(true)
     player.setShuffle(false)
     player.playTrack(first, q)
+    if (shuffleMode) player.setGroupShuffle(true)
     setPlayContext(context)
   }
 
@@ -125,6 +127,7 @@ export default function Collection({ page }) {
       const q = buildGroupedQueue(baseTracks, groups, shuffled && !track).filter(isPlayable)
       player.setShuffle(false)
       player.playTrack(track || q[0], q)
+      if (shuffled && !track) player.setGroupShuffle(true)
     } else {
       player.setShuffle(shuffled)
       const first = track || (shuffled ? playableQueue[Math.floor(Math.random() * playableQueue.length)] : playableQueue[0])

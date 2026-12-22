@@ -1,6 +1,7 @@
 // Play order for a playlist with "grupos de sequência" — same as buildGroupedQueue in
 // src/renderer/pages/PlaylistDetailPage.jsx: grouped tracks play together in their group order;
 // shuffling shuffles whole groups and spreads the ungrouped tracks between them.
+// firstGroupId (shuffle only): that group plays first, the rest stays random.
 
 export function shuffleArray(arr) {
   const a = [...arr]
@@ -11,7 +12,7 @@ export function shuffleArray(arr) {
   return a
 }
 
-export function buildGroupedQueue(tracks, groups, shuffleGroups = false) {
+export function buildGroupedQueue(tracks, groups, shuffleGroups = false, firstGroupId = null) {
   const grouped = {}
   groups.forEach(g => { grouped[g.id] = [] })
   tracks.forEach(t => { if (t.group_id && grouped[t.group_id]) grouped[t.group_id].push(t) })
@@ -22,6 +23,10 @@ export function buildGroupedQueue(tracks, groups, shuffleGroups = false) {
 
   if (shuffleGroups) {
     segments = shuffleArray(segments)
+    if (firstGroupId != null) {
+      const i = segments.findIndex(seg => seg[0]?.group_id === firstGroupId)
+      if (i > 0) segments.unshift(...segments.splice(i, 1))
+    }
     const pool = shuffleArray(ungrouped)
     const result = []
     segments.forEach((seg, i) => {

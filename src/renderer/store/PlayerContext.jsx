@@ -86,6 +86,9 @@ export function PlayerProvider({ children }) {
   const shuffledOrderRef = useRef([])  // indices into queue[], in shuffle order
   const shuffledPosRef   = useRef(0)   // current position inside shuffledOrder
   const groupsEnabledRef = useRef(false)
+  // The queue itself was shuffled group by group (PlaylistDetailPage). Internal per-track
+  // shuffle stays off so groups keep their order, but the UI still shows shuffle as on.
+  const groupShuffleRef  = useRef(false)
   const currentTrackRef  = useRef(null)
 
   const [queue,        setQueue]        = useState([])
@@ -99,6 +102,7 @@ export function PlayerProvider({ children }) {
   const [shuffledOrder,setShuffledOrder]= useState([])
   const [shuffledPos,  setShuffledPos]  = useState(0)
   const [groupsEnabled,setGroupsEnabledState] = useState(false)
+  const [groupShuffle, setGroupShuffleState]  = useState(false)
   const restoringRef = useRef(false)
   const persistTimerRef = useRef(null)
   const persistQueueTimerRef = useRef(null)
@@ -244,6 +248,7 @@ export function PlayerProvider({ children }) {
       shuffledOrder: shuffledOrderRef.current,
       shuffledPos: shuffledPosRef.current,
       groupsEnabled: groupsEnabledRef.current,
+      groupShuffle: groupShuffleRef.current,
     }).catch(() => {})
   }
 
@@ -343,6 +348,9 @@ export function PlayerProvider({ children }) {
     if (trackQueue) {
       setQueue(trackQueue)
       queueRef.current = trackQueue
+      // A new queue is not group-shuffled unless the caller says so (setGroupShuffle after this)
+      groupShuffleRef.current = false
+      setGroupShuffleState(false)
     }
     const idx = q.findIndex(t => t.id === track.id)
     const safeIdx = idx >= 0 ? idx : 0
@@ -473,8 +481,15 @@ export function PlayerProvider({ children }) {
   }, [])
 
   // Expose a controlled setShuffle that also builds the initial shuffle order
+  // The value seen by callers is "shuffle on" = per-track shuffle OR a group-shuffled queue.
   const handleSetShuffle = useCallback((valOrFn) => {
-    const newVal = typeof valOrFn === 'function' ? valOrFn(shuffleRef.current) : valOrFn
+    const current = shuffleRef.current || groupShuffleRef.current
+    const newVal = typeof valOrFn === 'function' ? valOrFn(current) : valOrFn
+    if (newVal && groupShuffleRef.current) return   // already shuffled (by group)
+    if (!newVal) {
+      groupShuffleRef.current = false
+      setGroupShuffleState(false)
+    }
     shuffleRef.current = newVal
     setShuffle(newVal)
     if (newVal && queueRef.current.length > 0) {
@@ -485,6 +500,12 @@ export function PlayerProvider({ children }) {
   const setGroupsEnabled = useCallback((val) => {
     groupsEnabledRef.current = val
     setGroupsEnabledState(val)
+  }, [])
+
+  // Mark the current queue as shuffled group by group (call after playTrack with that queue)
+  const setGroupShuffle = useCallback((val) => {
+    groupShuffleRef.current = Boolean(val)
+    setGroupShuffleState(Boolean(val))
   }, [])
 
   React.useEffect(() => {
@@ -506,6 +527,8 @@ export function PlayerProvider({ children }) {
         volumeRef.current = typeof saved.volume === 'number' ? saved.volume : 0.8
         setGroupsEnabledState(Boolean(saved.groupsEnabled))
         groupsEnabledRef.current = Boolean(saved.groupsEnabled)
+        setGroupShuffleState(Boolean(saved.groupShuffle))
+        groupShuffleRef.current = Boolean(saved.groupShuffle)
         setShuffle(Boolean(saved.shuffle))
         shuffleRef.current = Boolean(saved.shuffle)
         setShuffledOrder(Array.isArray(saved.shuffledOrder) ? saved.shuffledOrder : [])
@@ -542,7 +565,7 @@ export function PlayerProvider({ children }) {
     clearTimeout(persistTimerRef.current)
     persistTimerRef.current = setTimeout(() => persistState(), 350)
     return () => clearTimeout(persistTimerRef.current)
-  }, [currentIdx, volume, shuffle, shuffledOrder, shuffledPos, groupsEnabled, isPlaying])
+  }, [currentIdx, volume, shuffle, shuffledOrder, shuffledPos, groupsEnabled, groupShuffle, isPlaying])
 
   React.useEffect(() => {
     clearTimeout(persistQueueTimerRef.current)
@@ -620,11 +643,12 @@ export function PlayerProvider({ children }) {
     currentTrack, currentIdx,
     isPlaying,
     volume,
-    shuffle, setShuffle: handleSetShuffle,
+    shuffle: shuffle || groupShuffle, setShuffle: handleSetShuffle,
     shuffledOrder, shuffledPos,
     upcomingTracks,
     anchorTrack, setAnchorTrack,
     groupsEnabled, setGroupsEnabled,
+    groupShuffle, setGroupShuffle,
     playTrack, playNext, playQueueIndex, togglePlay, skipNext, skipPrev, seek, setVolume,
     updateQueuedTrack,
     upcomingItems,
@@ -632,8 +656,8 @@ export function PlayerProvider({ children }) {
     audioContext: contextRef,
   }), [
     queue, currentTrack, currentIdx, isPlaying, volume, shuffle, shuffledOrder, shuffledPos,
-    upcomingTracks, upcomingItems, anchorTrack, groupsEnabled,
-    handleSetShuffle, setGroupsEnabled, playTrack, playNext, playQueueIndex, togglePlay,
+    upcomingTracks, upcomingItems, anchorTrack, groupsEnabled, groupShuffle,
+    handleSetShuffle, setGroupsEnabled, setGroupShuffle, playTrack, playNext, playQueueIndex, togglePlay,
     skipNext, skipPrev, seek, setVolume, updateQueuedTrack,
   ])
 
