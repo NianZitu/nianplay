@@ -1,5 +1,14 @@
 export const UPDATE_LOGS = [
   {
+    version: '1.1.31',
+    title: 'Aleatorio do player respeita os grupos',
+    date: '22/12/2026',
+    changes: [
+      'Ligar o aleatorio pelo icone do player agora mantem as musicas de cada grupo juntas e em ordem; so a ordem dos grupos e das faixas avulsas e sorteada.',
+      'Desligar o aleatorio volta para a ordem normal da playlist.',
+    ],
+  },
+  {
     version: '1.1.30',
     title: 'Aleatorio a partir de um grupo',
     date: '22/12/2026',

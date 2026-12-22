@@ -15,6 +15,24 @@ function fisherYates(arr) {
   return a
 }
 
+// Shuffled play order for a queue with "grupos de sequência": every group stays together and in
+// its own order; only the order of the groups and loose tracks is random. The current track's
+// group comes first, whole: what comes before the current track in it counts as already played.
+function groupedShuffleOrder(queue, startIdx) {
+  const units = new Map()
+  queue.forEach((t, i) => {
+    const key = t?.group_id ? `g:${t.group_id}` : i
+    if (!units.has(key)) units.set(key, [])
+    units.get(key).push(i)
+  })
+  for (const unit of units.values()) {
+    unit.sort((a, b) => (queue[a]?.group_position ?? 0) - (queue[b]?.group_position ?? 0) || a - b)
+  }
+  const all = [...units.values()]
+  const first = all.find(unit => unit.includes(startIdx)) || []
+  return [...first, ...fisherYates(all.filter(unit => unit !== first)).flat()]
+}
+
 function normalizedCuts(track, duration = 0) {
   const max = Number(duration) || Number(track?.duration) || 0
   const cuts = (Array.isArray(track?.cut_segments) ? track.cut_segments : [])
@@ -89,6 +107,9 @@ export function PlayerProvider({ children }) {
   // The queue itself was shuffled group by group (PlaylistDetailPage). Internal per-track
   // shuffle stays off so groups keep their order, but the UI still shows shuffle as on.
   const groupShuffleRef  = useRef(false)
+  // The current queue was started with groups on. Not the same as groupsEnabled, which also
+  // changes when another playlist's page is just opened.
+  const queueGroupedRef  = useRef(false)
   const currentTrackRef  = useRef(null)
 
   const [queue,        setQueue]        = useState([])
@@ -184,6 +205,7 @@ export function PlayerProvider({ children }) {
       shuffledPos: shuffledPosRef.current,
       groupsEnabled: groupsEnabledRef.current,
       groupShuffle: groupShuffleRef.current,
+      queueGrouped: queueGroupedRef.current,
     }).catch(() => {})
   }
 
@@ -192,15 +214,21 @@ export function PlayerProvider({ children }) {
     window.electron.player.saveQueue(queueRef.current || []).catch(() => {})
   }
 
-  // Build a shuffled order starting from the given queue index
+  // Build a shuffled order starting from the given queue index (keeping groups together, if any)
   function buildShuffleOrder(startIdx, queueLength) {
-    const rest = []
-    for (let i = 0; i < queueLength; i++) if (i !== startIdx) rest.push(i)
-    const order = [startIdx, ...fisherYates(rest)]
+    let order
+    if (queueGroupedRef.current) {
+      order = groupedShuffleOrder(queueRef.current, startIdx)
+    } else {
+      const rest = []
+      for (let i = 0; i < queueLength; i++) if (i !== startIdx) rest.push(i)
+      order = [startIdx, ...fisherYates(rest)]
+    }
+    const pos = Math.max(0, order.indexOf(startIdx))
     shuffledOrderRef.current = order
-    shuffledPosRef.current   = 0
+    shuffledPosRef.current   = pos
     setShuffledOrder(order)
-    setShuffledPos(0)
+    setShuffledPos(pos)
     return order
   }
 
@@ -230,9 +258,11 @@ export function PlayerProvider({ children }) {
       if (nextPos >= order.length) {
         // Re-shuffle when the whole list has played
         const newOrder = buildShuffleOrder(order[pos], q.length)
-        _playByIdx(newOrder[1] ?? newOrder[0])
-        shuffledPosRef.current = 1
-        setShuffledPos(1)
+        const after = shuffledPosRef.current + 1
+        const first = after < newOrder.length ? after : 0
+        shuffledPosRef.current = first
+        setShuffledPos(first)
+        _playByIdx(newOrder[first])
       } else {
         shuffledPosRef.current = nextPos
         setShuffledPos(nextPos)
@@ -245,7 +275,8 @@ export function PlayerProvider({ children }) {
 
   const playTrack = useCallback((track, trackQueue = null) => {
     const q = trackQueue || queueRef.current
-    if (trackQueue) {
+    if (trackQueue && trackQueue !== queueRef.current) {
+      queueGroupedRef.current = groupsEnabledRef.current
       setQueue(trackQueue)
       queueRef.current = trackQueue
       // A new queue is not group-shuffled unless the caller says so (setGroupShuffle after this)
@@ -430,6 +461,7 @@ export function PlayerProvider({ children }) {
         volumeRef.current = typeof saved.volume === 'number' ? saved.volume : 0.8
         setGroupsEnabledState(Boolean(saved.groupsEnabled))
         groupsEnabledRef.current = Boolean(saved.groupsEnabled)
+        queueGroupedRef.current = Boolean(saved.queueGrouped ?? saved.groupsEnabled)
         setGroupShuffleState(Boolean(saved.groupShuffle))
         groupShuffleRef.current = Boolean(saved.groupShuffle)
         setShuffle(Boolean(saved.shuffle))

@@ -6,6 +6,22 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## 1.1.31 / Mobile 0.5.3 — 22/12/2026 — Ícone de aleatório do player mantém os grupos juntos (NianTask #125)
+
+**Bug:** ligar o aleatório pelo ícone do player embaralhava faixa a faixa e separava as músicas dos grupos.
+No celular o botão de "Tocando agora" ficava desativado com grupos ativos, por causa disso.
+
+- `PlayerContext`: com uma fila de playlist com grupos, `buildShuffleOrder` usa `groupedShuffleOrder`: cada grupo fica
+  inteiro e na sua ordem; só a ordem dos grupos e das avulsas é sorteada. O grupo da faixa atual termina primeiro.
+  A fila em si não muda, então desligar o aleatório volta à ordem normal.
+- `queueGroupedRef` (salvo na sessão como `queueGrouped`): se a **fila atual** começou com grupos ativos. O
+  `groupsEnabled` não serve, porque muda só de abrir a página de outra playlist.
+- `playTrack` com a mesma fila que já está tocando não zera mais `groupShuffle`.
+- Celular: botão "Aleatório" de "Tocando agora" liberado com grupos ativos.
+- Limite: ativar/desativar grupos com a playlist já tocando só vale para o ícone depois de tocar a playlist de novo.
+
+---
+
 ## 1.1.30 — 22/12/2026 — Aleatório a partir de um grupo (NianTask #124)
 
 **Pedido (NianTask, requisito 124):** com a playlist no aleatório e os grupos ativos, clicar num grupo tocava a playlist
