@@ -1,5 +1,14 @@
 export const UPDATE_LOGS = [
   {
+    version: '1.1.30',
+    title: 'Aleatorio a partir de um grupo',
+    date: '22/12/2026',
+    changes: [
+      'Com o aleatorio ligado e os grupos ativos, tocar um grupo agora comeca por ele e continua em ordem aleatoria com os demais grupos e faixas avulsas.',
+      'O botao de aleatorio do player passa a aparecer aceso quando a playlist foi embaralhada por grupos.',
+    ],
+  },
+  {
     version: '1.1.29',
     title: 'Historico de atualizacoes completo',
     date: '07/11/2026',

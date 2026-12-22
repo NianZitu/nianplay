@@ -1096,7 +1096,7 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
   const [assigningTrack, setAssigningTrack] = useState(null)
   const [dropdownPos,    setDropdownPos]    = useState(null)
   const [expandedGroups, setExpandedGroups] = useState(new Set())
-  const { playTrack, playNext, setShuffle, currentTrack, isPlaying, setQueue, queue,
+  const { playTrack, playNext, shuffle, setShuffle, setGroupShuffle, currentTrack, isPlaying, setQueue, queue,
           setGroupsEnabled: setPlayerGroupsEnabled, updateQueuedTrack } = usePlayer()
   const listScrollRef = useRef(null)
 
@@ -1135,8 +1135,9 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
     setTracks(prev => prev.filter(t => t.id !== trackId))
   }
 
-  // Build queue with groups in order; shuffleGroups=true randomises group order and sprinkles ungrouped tracks
-  function buildGroupedQueue(shuffleGroups = false) {
+  // Build queue with groups in order; shuffleGroups=true randomises group order and sprinkles ungrouped tracks.
+  // firstGroupId (shuffle only): that group plays first, the rest stays random.
+  function buildGroupedQueue(shuffleGroups = false, firstGroupId = null) {
     const grouped = {}
     groups.forEach(g => { grouped[g.id] = [] })
     tracks.forEach(t => { if (t.group_id && grouped[t.group_id]) grouped[t.group_id].push(t) })
@@ -1149,6 +1150,10 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
 
     if (shuffleGroups) {
       segments = shuffleArray(segments)
+      if (firstGroupId != null) {
+        const i = segments.findIndex(seg => seg[0]?.group_id === firstGroupId)
+        if (i > 0) segments.unshift(...segments.splice(i, 1))
+      }
       const pool = shuffleArray(ungrouped)
       const result = []
       segments.forEach((seg, i) => {
@@ -1203,17 +1208,22 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
       if (!q.length) return
       setShuffle(false) // queue is already shuffled at group level
       playTrack(q[0], q)
+      setGroupShuffle(true)
     } else {
       setShuffle(true)
       playTrack(tracks[Math.floor(Math.random() * tracks.length)], tracks)
     }
   }
+  // In shuffle mode: this group first, then the other groups (and loose tracks) shuffled
   function handlePlayGroup(group) {
     setPlayerGroupsEnabled(groupsEnabled)
-    const q = buildGroupedQueue(false)
+    const shuffled = shuffle
+    const q = buildGroupedQueue(shuffled, group.id)
+    const first = q.find(t => t.group_id === group.id)   // segments are sorted by group_position
+    if (!first) return
     setShuffle(false)
-    const first = q.find(t => t.group_id === group.id && (t.group_position ?? 0) === 0)
-    if (first) playTrack(first, q)
+    playTrack(first, q)
+    if (shuffled) setGroupShuffle(true)
   }
   function toggleGroupExpand(groupId) {
     setExpandedGroups(prev => {
