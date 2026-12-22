@@ -110,7 +110,7 @@ function Queue({ onPicked }) {
 }
 
 export default function NowPlaying({ onClose }) {
-  const { currentTrack, isPlaying, togglePlay, skipNext, skipPrev, shuffle, setShuffle, groupsEnabled } = usePlayer()
+  const { currentTrack, isPlaying, togglePlay, skipNext, skipPrev, shuffle, setShuffle } = usePlayer()
   const { current } = usePlayContext()
   const shell = useShell()
   const [sheet, setSheet] = useState(null)   // 'menu' | 'add'
@@ -180,8 +180,8 @@ export default function NowPlaying({ onClose }) {
 
           {/* Transport (StudioPanel row) */}
           <div className="mt-2 flex items-center justify-between">
-            <button aria-label="Aleatório" disabled={groupsEnabled}
-              className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors disabled:opacity-30
+            <button aria-label="Aleatório" aria-pressed={shuffle}
+              className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors
                 ${shuffle ? 'text-brand-400 bg-brand-600/15' : 'text-white/35'}`}
               onClick={() => { setShuffle(s => !s); shell.toast(!shuffle ? 'Modo aleatório ativado' : 'Modo aleatório desativado') }}>
               <Shuffle size={20} strokeWidth={shuffle ? 2.2 : 1.6} />
