@@ -2,6 +2,7 @@ package com.nianplay.youtube
 
 import android.content.Context
 import android.os.PowerManager
+import android.util.Log
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -11,9 +12,15 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+import org.json.JSONObject
 
 /**
  * YouTube on the phone, with the same yt-dlp the desktop app uses (src/main/handlers/downloader.js
@@ -37,11 +44,14 @@ class NianYoutubePlugin : Plugin() {
     private val work = Executors.newCachedThreadPool()
     private val initDone = CountDownLatch(1)
     @Volatile private var initError: String? = null
+    // Replacing the yt-dlp file (write) never happens while a download or search is using it (read)
+    private val ytdlpLock = ReentrantReadWriteLock()
     private val cancelled = Collections.synchronizedSet(mutableSetOf<String>())
 
     override fun load() {
         Thread {
             try {
+                useBundledIfNewer()
                 YoutubeDL.getInstance().init(context)
                 FFmpeg.getInstance().init(context)
             } catch (e: Throwable) {
@@ -49,7 +59,81 @@ class NianYoutubePlugin : Plugin() {
             } finally {
                 initDone.countDown()
             }
+            Log.i(TAG, "init error=$initError yt-dlp=${version()}")
+            // On the downloads queue: a download asked for right now waits for it and uses the new version
+            downloads.execute { if (initError == null) autoUpdate() }
         }.start()
+    }
+
+    // ── yt-dlp version ──────────────────────────────────────────────────────
+    // YouTube refuses old versions (HTTP Error 403). The APK carries a recent one and the app looks
+    // for a newer one by itself, at most twice a day.
+    private val prefs get() = context.getSharedPreferences("nian_youtube", Context.MODE_PRIVATE)
+    private val bundled get() = context.getString(R.string.nian_ytdlp_version)
+    private val ytdlpDir get() = File(File(context.noBackupFilesDir, YoutubeDL.baseName), YoutubeDL.ytdlpDirName)
+
+    private fun version(): String? = prefs.getString("version", null)
+        ?: try { YoutubeDL.getInstance().version(context) } catch (e: Throwable) { null }
+
+    private fun setVersion(v: String?) = prefs.edit().putString("version", v).apply()
+
+    /** The library only unpacks its yt-dlp when there is none: an app update has to remove the older one. */
+    private fun useBundledIfNewer() {
+        if ((version() ?: "") >= bundled && ytdlpDir.exists()) return   // versions are dates: 2026.12.12
+        ytdlpDir.deleteRecursively()
+        setVersion(bundled)
+    }
+
+    private fun restoreBundled() {
+        ytdlpDir.deleteRecursively()
+        YoutubeDL.getInstance().init_ytdlp(context, ytdlpDir)
+        setVersion(bundled)
+    }
+
+    /** Installs the latest yt-dlp and makes sure it runs on this app's Python; otherwise goes back. */
+    private fun install(): String {
+        val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+        val installed = YoutubeDL.getInstance().version(context)
+        try {
+            val request = YoutubeDLRequest(emptyList<String>())
+            request.addOption("--version")
+            Log.i(TAG, "yt-dlp runs: ${YoutubeDL.getInstance().execute(request).out.trim()}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "yt-dlp $installed does not run here", e)
+            restoreBundled()
+            prefs.edit().putString("bad", installed).apply()
+            throw IllegalStateException("A versão nova do yt-dlp não funciona neste app; continua a $bundled")
+        }
+        setVersion(installed)
+        return status?.name ?: ""
+    }
+
+    private fun latestTag(): String {
+        val conn = URL("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest").openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        try {
+            return JSONObject(conn.inputStream.bufferedReader().readText()).getString("tag_name")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun autoUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("checkedAt", 0L) in 0 until CHECK_EVERY_MS) return
+        try {
+            val latest = latestTag()
+            prefs.edit().putLong("checkedAt", now).apply()
+            if (latest <= (version() ?: "") || latest == prefs.getString("bad", null)) {
+                Log.i(TAG, "yt-dlp up to date (latest $latest)")
+                return
+            }
+            ytdlpLock.write { install() }
+            Log.i(TAG, "yt-dlp updated to ${version()}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "yt-dlp auto update: ${e.message}")   // offline etc.: tries again next time
+        }
     }
 
     /** null when yt-dlp is ready, otherwise the reason it isn't */
@@ -57,8 +141,6 @@ class NianYoutubePlugin : Plugin() {
         initDone.await()
         return initError
     }
-
-    private fun version(): String? = try { YoutubeDL.getInstance().version(context) } catch (e: Throwable) { null }
 
     @PluginMethod
     fun status(call: PluginCall) {
@@ -76,11 +158,17 @@ class NianYoutubePlugin : Plugin() {
         work.execute {
             val err = awaitInit()
             if (err != null) { call.reject(err); return@execute }
+            if (!ytdlpLock.writeLock().tryLock()) {
+                call.reject("Espere os downloads terminarem")
+                return@execute
+            }
             try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-                call.resolve(JSObject().put("status", status?.name ?: "").put("version", version()))
+                val status = install()
+                call.resolve(JSObject().put("status", status).put("version", version()))
             } catch (e: Throwable) {
                 call.reject(e.message ?: "Falha ao atualizar o yt-dlp")
+            } finally {
+                ytdlpLock.writeLock().unlock()
             }
         }
     }
@@ -99,7 +187,7 @@ class NianYoutubePlugin : Plugin() {
                 request.addOption("--flat-playlist")
                 request.addOption("--no-download")
                 request.addOption("--no-warnings")
-                val response = YoutubeDL.getInstance().execute(request)
+                val response = ytdlpLock.read { YoutubeDL.getInstance().execute(request) }
                 call.resolve(JSObject().put("out", response.out))
             } catch (e: Throwable) {
                 call.reject(lastLine(e.message) ?: "Falha na busca")
@@ -131,6 +219,8 @@ class NianYoutubePlugin : Plugin() {
         if (cancelled.remove(id)) { done(id, ok = false, cancelled = true, error = null); return }
         val err = awaitInit()
         if (err != null) { done(id, ok = false, cancelled = false, error = err); return }
+        autoUpdate()
+        if (cancelled.remove(id)) { done(id, ok = false, cancelled = true, error = null); return }
 
         val stage = File(context.cacheDir, "ytdl/$id").apply { mkdirs() }
         val target = File(context.getExternalFilesDir(null) ?: context.filesDir, "YouTube").apply { mkdirs() }
@@ -178,7 +268,7 @@ class NianYoutubePlugin : Plugin() {
             request.addOption("--print", "after_move:$MARK_FILE\t%(webpage_url)s\t%(filepath)s")
             request.addOption("--no-simulate")
 
-            val response = YoutubeDL.getInstance().execute(request, id) { progress: Float, eta: Long, line: String ->
+            val response = ytdlpLock.read { YoutubeDL.getInstance().execute(request, id) { progress: Float, eta: Long, line: String ->
                 when {
                     line.startsWith("$MARK_FILE\t") -> handleFileLine(line)
                     line.startsWith("$MARK_TITLE\t") -> notifyListeners("progress", JSObject()
@@ -191,7 +281,7 @@ class NianYoutubePlugin : Plugin() {
                         }
                     }
                 }
-            }
+            } }
             // Lines the callback may not have seen
             response.out.lines().filter { it.startsWith("$MARK_FILE\t") }.forEach { handleFileLine(it) }
             done(id, ok = reported.isNotEmpty() || response.exitCode == 0, cancelled = false, error = null)
@@ -223,9 +313,13 @@ class NianYoutubePlugin : Plugin() {
 
     // yt-dlp errors end with the useful line ("ERROR: [youtube] …: Video unavailable")
     private fun lastLine(msg: String?): String? =
-        msg?.lines()?.map { it.trim() }?.lastOrNull { it.isNotEmpty() }?.removePrefix("ERROR: ")
+        msg?.lines()?.map { it.trim() }?.lastOrNull { it.isNotEmpty() }?.removePrefix("ERROR: ")?.let {
+            if (it.contains("HTTP Error 403")) "O YouTube recusou este download (erro 403). Toque em Atualizar o yt-dlp e tente de novo." else it
+        }
 
     companion object {
+        private const val TAG = "NianYoutube"
+        private const val CHECK_EVERY_MS = 12 * 60 * 60 * 1000L
         private const val MARK_FILE = "NIANPLAY_FILE"
         private const val MARK_TITLE = "NIANPLAY_TITLE"
     }

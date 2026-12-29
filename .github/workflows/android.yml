@@ -72,6 +72,13 @@ jobs:
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           "$BT/apksigner" verify --print-certs "out/NianPlay-${VERSION}.apk" | head -3
           "$BT/aapt2" dump badging "out/NianPlay-${VERSION}.apk" | grep -E "^package:|native-code|application-label:" || true
+          SHA="$(sed -n 's/^sha256=//p' mobile/plugins/nian-youtube/android/ytdlp.properties | tr -d '\r')"
+          # The yt-dlp in the .apk must be ours, not the old one of the library
+          found=0
+          for f in $(unzip -Z1 "out/NianPlay-${VERSION}.apk" | grep '^res/'); do
+            unzip -p "out/NianPlay-${VERSION}.apk" "$f" | sha256sum | grep -q "$SHA" && { echo "yt-dlp ok: $f"; found=1; break; }
+          done
+          [ "$found" = 1 ]
           ls -la out
           echo "### NianPlay ${VERSION} para Android (build ${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
           echo "Baixe o artefato **NianPlay-apk** e instale no celular." >> "$GITHUB_STEP_SUMMARY"
@@ -82,3 +89,46 @@ jobs:
           path: out/*.apk
           if-no-files-found: error
           retention-days: 30
+
+  # Installs the app on an emulator and checks that yt-dlp starts, updates itself and accepts QuickJS.
+  # The APK of this job carries an OLDER yt-dlp on purpose, so the automatic update really has to run.
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      NIANPLAY_ABI: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build (x86_64, throwaway key)
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --prefix mobile
+          npx vite build --config mobile/vite.config.js
+          printf 'version=2026.12.06\nsha256=72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d\n' > mobile/plugins/nian-youtube/android/ytdlp.properties
+          cd mobile
+          npx cap add android
+          chmod +x ci/patch-android.sh
+          ./ci/patch-android.sh 0.0.1 1 > /dev/null
+          npx cap sync android
+          export NIANPLAY_KEYSTORE="$RUNNER_TEMP/test.p12" NIANPLAY_KEYSTORE_PASSWORD=test1234 NIANPLAY_KEY_ALIAS=test
+          keytool -genkeypair -keystore "$NIANPLAY_KEYSTORE" -storetype pkcs12 -storepass test1234 -alias test -keyalg RSA -dname CN=test
+          cd android && chmod +x gradlew && ./gradlew --no-daemon -q assembleRelease
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/test.apk"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          script: bash mobile/ci/test-ytdlp-emulator.sh test.apk

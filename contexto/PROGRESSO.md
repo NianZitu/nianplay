@@ -6,6 +6,22 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Mobile 0.5.4 — 29/12/2026 — Android: yt-dlp atual e atualização automática (erro 403)
+
+**Problema:** o APK levava o yt-dlp de 2025.11.12 (o que vem no youtubedl-android 0.18.1) e só atualizava pelo botão.
+O YouTube recusa essa versão com `HTTP Error 403`. O interpretador JavaScript (QuickJS) já vinha no app; a causa não é
+a mesma da 1.1.32 do desktop.
+
+- `plugins/nian-youtube/android/ytdlp.properties`: versão e SHA-256 do yt-dlp que vai no APK (2026.12.12).
+  `ci/patch-android.sh` baixa e confere; o recurso do app substitui o da biblioteca.
+- `NianYoutubePlugin.kt`: quem atualiza o app recebe o yt-dlp novo (a biblioteca só copia o dela se não houver nenhum);
+  procura versão nova sozinho, no máximo a cada 12 h; se a nova não rodar no Python do app, volta para a do APK.
+  Troca de versão nunca acontece durante um download ou busca. Mensagem em português para o 403.
+- `android.yml`: confere o yt-dlp dentro do APK e testa em emulador (`ci/test-ytdlp-emulator.sh`).
+- O iPhone não usa yt-dlp: sem mudança.
+
+---
+
 ## 1.1.31 / Mobile 0.5.3 — 22/12/2026 — Ícone de aleatório do player mantém os grupos juntos (NianTask #125)
 
 **Bug:** ligar o aleatório pelo ícone do player embaralhava faixa a faixa e separava as músicas dos grupos.

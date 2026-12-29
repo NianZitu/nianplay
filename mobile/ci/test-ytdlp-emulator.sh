@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Runs on the CI emulator (.github/workflows/android.yml, job "emulator"). Usage: test-ytdlp-emulator.sh <apk>
+# The test APK carries an older yt-dlp: the app has to unpack it, update it by itself and run the new one.
+set -euo pipefail
+APP=com.nianplay.mobile
+BASE=/data/data/$APP/no_backup/youtubedl-android
+PREFS=/data/data/$APP/shared_prefs/nian_youtube.xml
+
+adb root; adb wait-for-device
+adb install "$1"
+UID_APP="$(adb shell stat -c %u /data/data/$APP | tr -d '\r')"
+
+start_and_wait() {
+  adb logcat -c
+  adb shell am start -n $APP/.MainActivity
+  for _ in $(seq 60); do
+    LOG="$(adb logcat -d -s NianYoutube:V)"
+    if grep -qE "updated to|up to date|auto update:|does not run" <<<"$LOG"; then break; fi
+    sleep 2
+  done
+  echo "$LOG"
+  grep -q "init error=null" <<<"$LOG"
+  grep -q "yt-dlp runs: 20" <<<"$LOG"
+  grep -q "yt-dlp updated to 20" <<<"$LOG"
+}
+
+echo "=== 1. Fresh install"
+start_and_wait
+
+echo "=== 2. App update over an old install (yt-dlp 2025.11.12, no version recorded by us)"
+adb shell am force-stop $APP
+curl -fsSL -o lib.aar https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar
+unzip -p lib.aar res/raw/ytdlp > old-ytdlp
+adb push old-ytdlp $BASE/yt-dlp/yt-dlp
+adb shell "chown $UID_APP:$UID_APP $BASE/yt-dlp/yt-dlp; rm -f $PREFS"
+start_and_wait
+
+echo "=== 3. Second opening: no new check, same version"
+adb shell am force-stop $APP
+adb logcat -c
+adb shell am start -n $APP/.MainActivity
+sleep 12
+LOG="$(adb logcat -d -s NianYoutube:V)"; echo "$LOG"
+grep -q "init error=null yt-dlp=20" <<<"$LOG"
+if grep -qE "updated to|runs:" <<<"$LOG"; then echo "updated again"; exit 1; fi
+
+echo "=== 4. The new yt-dlp accepts the app's QuickJS"
+LIBS="$(adb shell pm path $APP | tr -d '\r' | sed 's/^package://; s#/base.apk##' | head -1)/lib/x86_64"
+PY=$BASE/packages/python/usr
+OUT="$(adb shell "LD_LIBRARY_PATH=$PY/lib SSL_CERT_FILE=$PY/etc/tls/cert.pem PYTHONHOME=$PY HOME=/data/local/tmp $LIBS/libpython.so $BASE/yt-dlp/yt-dlp -v --js-runtimes quickjs:$LIBS/libqjs.so" 2>&1 || true)"
+echo "$OUT" | head -20
+grep -E "JS runtimes: .*quickjs-" <<<"$OUT" | grep -vq unsupported
+echo "=== OK"

@@ -6,6 +6,10 @@ ext {
     youtubedlAndroidVersion = '0.18.1'
 }
 
+// yt-dlp version put in the APK by mobile/ci/patch-android.sh
+def ytdlp = new Properties()
+file('ytdlp.properties').withInputStream { ytdlp.load(it) }
+
 buildscript {
     ext.kotlin_version = project.hasProperty("kotlin_version") ? rootProject.ext.kotlin_version : '2.2.20'
     repositories {
@@ -28,6 +32,7 @@ android {
     compileSdk = project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
     defaultConfig {
         minSdkVersion project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 24
+        resValue "string", "nian_ytdlp_version", ytdlp.getProperty('version')
         targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
     }
     lintOptions {

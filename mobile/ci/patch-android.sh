@@ -17,13 +17,24 @@ perl -0pi -e "s/versionCode \d+/versionCode ${CODE}/; s/versionName \"[^\"]*\"/v
 
 # Only 64-bit ARM (every current phone): yt-dlp's Python + ffmpeg are ~50 MB per architecture.
 # youtubedl-android runs its binaries from the extracted native-libs folder → legacy packaging.
-perl -0pi -e 's/(versionName "[^"]*"\n)/$1        ndk { abiFilters "arm64-v8a" }\n/' "$GRADLE"
+# (NIANPLAY_ABI=x86_64 is only for the emulator test.)
+ABI="${NIANPLAY_ABI:-arm64-v8a}"
+perl -0pi -e "s/(versionName \"[^\"]*\"\n)/\$1        ndk { abiFilters \"$ABI\" }\n/" "$GRADLE"
 perl -0pi -e 's/(\n    buildTypes \{)/\n    packaging {\n        jniLibs { useLegacyPackaging = true }\n    }\n    signingConfigs {\n        release {\n            storeFile file(System.getenv("NIANPLAY_KEYSTORE") ?: "missing.p12")\n            storePassword System.getenv("NIANPLAY_KEYSTORE_PASSWORD")\n            keyAlias System.getenv("NIANPLAY_KEY_ALIAS")\n            keyPassword System.getenv("NIANPLAY_KEYSTORE_PASSWORD")\n            storeType "pkcs12"\n        }\n    }$1/' "$GRADLE"
 perl -0pi -e 's/(release \{\n\s+minifyEnabled false)/$1\n            signingConfig signingConfigs.release/' "$GRADLE"
 grep -q "versionCode ${CODE}" "$GRADLE"
-grep -q 'abiFilters "arm64-v8a"' "$GRADLE"
+grep -q "abiFilters \"$ABI\"" "$GRADLE"
 grep -q "useLegacyPackaging = true" "$GRADLE"
 grep -q "signingConfig signingConfigs.release" "$GRADLE"
+
+# ── yt-dlp ───────────────────────────────────────────────────────────────────
+# An app resource wins over the library's one with the same name (R.raw.ytdlp of youtubedl-android).
+YTDLP_PROPS=plugins/nian-youtube/android/ytdlp.properties
+YTDLP_VERSION="$(sed -n 's/^version=//p' "$YTDLP_PROPS" | tr -d '\r')"
+YTDLP_SHA="$(sed -n 's/^sha256=//p' "$YTDLP_PROPS" | tr -d '\r')"
+mkdir -p "$RES/raw"
+curl -fsSL --retry 3 -o "$RES/raw/ytdlp" "https://github.com/yt-dlp/yt-dlp/releases/download/$YTDLP_VERSION/yt-dlp"
+echo "$YTDLP_SHA  $RES/raw/ytdlp" | sha256sum -c -
 
 # ── AndroidManifest.xml ──────────────────────────────────────────────────────
 perl -0pi -e 's/(<application\n)/$1        android:extractNativeLibs="true"\n/' "$MANIFEST"
