@@ -8,7 +8,6 @@ PREFS=/data/data/$APP/shared_prefs/nian_youtube.xml
 
 adb root; adb wait-for-device
 adb install "$1"
-UID_APP="$(adb shell stat -c %u /data/data/$APP | tr -d '\r')"
 
 # Only the lines of the app process running now (clearing the log is not reliable: old lines stay)
 app_log() { adb logcat -d -s NianYoutube:V --pid="$PID"; }
@@ -44,8 +43,12 @@ echo "=== 2. App update over an old install (yt-dlp 2025.11.12, no version recor
 stop_app
 curl -fsSL -o lib.aar https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar
 unzip -p lib.aar res/raw/ytdlp > old-ytdlp
-adb push old-ytdlp $BASE/yt-dlp/yt-dlp
-adb shell "chown $UID_APP:$UID_APP $BASE/yt-dlp/yt-dlp; rm -f $PREFS"
+# A real old install has no version noted, neither by our plugin nor by the library.
+# "cat >" keeps the owner and SELinux label of the files.
+adb push old-ytdlp /data/local/tmp/old-ytdlp
+adb shell "cat /data/local/tmp/old-ytdlp > $BASE/yt-dlp/yt-dlp; rm -f $PREFS"
+adb shell "for f in \$(grep -l dlpVersion /data/data/$APP/shared_prefs/*.xml); do sed '/dlpVersion/d' \$f > /data/local/tmp/p.xml; cat /data/local/tmp/p.xml > \$f; done"
+if adb shell "grep -l dlpVersion /data/data/$APP/shared_prefs/*.xml"; then echo "version still noted"; exit 1; fi
 start_and_wait
 
 echo "=== 3. Second opening: no new check, same version"
