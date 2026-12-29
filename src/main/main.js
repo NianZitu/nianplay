@@ -131,7 +131,10 @@ async function ensureYtDlp() {
     const proc = spawn(binPath, ['-U'], { windowsHide: true })
     proc.stdout.on('data', d => console.log('[yt-dlp update]', d.toString().trim()))
     proc.stderr.on('data', d => console.log('[yt-dlp update]', d.toString().trim()))
-    proc.on('close', code => console.log('[yt-dlp] Update exited with code', code))
+    await new Promise(resolve => {
+      proc.on('error', err => { console.error('[yt-dlp] Update check failed:', err.message); resolve() })
+      proc.on('close', code => { console.log('[yt-dlp] Update exited with code', code); resolve() })
+    })
   } catch (err) {
     console.error('[yt-dlp] Update check failed:', err.message)
   }
@@ -186,8 +189,10 @@ app.whenReady().then(async () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:thumbsUpdated')
   })
 
-  // Download yt-dlp in background (non-blocking)
-  ensureYtDlp().catch(console.error)
+  // Download yt-dlp (and the JavaScript runtime it needs for YouTube) in background (non-blocking)
+  ensureYtDlp()
+    .then(() => require('./jsRuntime').ensureJsRuntime())
+    .catch(console.error)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

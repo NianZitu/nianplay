@@ -1,5 +1,15 @@
 export const UPDATE_LOGS = [
   {
+    version: '1.1.32',
+    title: 'Corrige o erro 403 ao baixar do YouTube',
+    date: '29/12/2026',
+    changes: [
+      'Musicas que davam "HTTP Error 403: Forbidden" ao baixar do YouTube voltam a baixar.',
+      'Na primeira vez, o NianPlay pode baixar sozinho um componente extra (Deno, cerca de 45 MB) que o YouTube passou a exigir. Nao precisa instalar nada.',
+      'A mensagem de erro do download ficou mais clara quando o YouTube recusa o arquivo.',
+    ],
+  },
+  {
     version: '1.1.31',
     title: 'Aleatorio do player respeita os grupos',
     date: '22/12/2026',

@@ -5,6 +5,7 @@ const { v4: uuidv4 } = require('uuid')
 const { getDB } = require('../db')
 const { canonicalUrl } = require('../mediaUrl')
 const { pathKey } = require('../urlRepair')
+const { ensureJsRuntime } = require('../jsRuntime')
 
 const activeJobs = new Map()
 
@@ -235,6 +236,18 @@ function getCookieArgs() {
   return []
 }
 
+// Message shown to the user for a failed download (last line of yt-dlp's stderr)
+function friendlyError(stderr, code, jsReady) {
+  if (!stderr) return `yt-dlp saiu com código ${code}`
+  const last = stderr.trim().split('\n').pop()
+  if (/HTTP Error 403/i.test(last)) {
+    return jsReady
+      ? 'O YouTube recusou este download (erro 403). Tente de novo em alguns minutos.'
+      : 'O YouTube recusou este download (erro 403) porque falta um componente que o NianPlay baixa sozinho. Confira sua internet e tente de novo.'
+  }
+  return last
+}
+
 // In packaged apps, ffmpeg-static lives inside app.asar but binaries
 // must be executed from app.asar.unpacked (asar archives can't run executables).
 function getFFmpegPath() {
@@ -259,6 +272,11 @@ async function runDownload(id, opts, sendProgress) {
   const isPlaylist = url.includes('list=') || url.includes('/playlist')
 
   const cookieArgs = getCookieArgs()
+
+  // Some YouTube videos answer 403 without it. The first time it may have to be downloaded,
+  // so the user can cancel while this download is still waiting.
+  const js = await ensureJsRuntime()
+  if (getDB().downloads.read().find(d => d.id === id)?.status === 'cancelled') return { ok: false, files: [] }
 
   const formatMap = {
     '4K':    'bestvideo[height<=2160]+bestaudio/best',
@@ -297,6 +315,7 @@ async function runDownload(id, opts, sendProgress) {
       '--no-warnings',
       isPlaylist ? '--yes-playlist' : '--no-playlist',
       ...reportArgs,
+      ...js.args,
       ...cookieArgs,
     ]
   } else {
@@ -310,6 +329,7 @@ async function runDownload(id, opts, sendProgress) {
       '--progress',
       isPlaylist ? '--yes-playlist' : '--no-playlist',
       ...reportArgs,
+      ...js.args,
       ...cookieArgs,
     ]
   }
@@ -404,9 +424,7 @@ async function runDownload(id, opts, sendProgress) {
         sendProgress({ id, status: 'done', percent: 100 })
         resolve({ ok: true, files })
       } else {
-        const msg = stderr
-          ? stderr.trim().split('\n').pop()   // last line of stderr
-          : `yt-dlp saiu com código ${code}`
+        const msg = friendlyError(stderr, code, js.ready)
         _updateDownload(id, { status: 'error', error: msg })
         sendProgress({ id, status: 'error', error: msg })
         resolve({ ok: false, files }) // resolve so caller doesn't unhandled-reject

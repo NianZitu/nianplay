@@ -6,6 +6,25 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## 1.1.32 — 29/12/2026 — Erro 403 ao baixar algumas músicas do YouTube
+
+**Bug:** músicas como "2023 EM UMA MÚSICA" falhavam com `HTTP Error 403: Forbidden`; outras baixavam normalmente.
+O erro é **intermitente**: a mesma música pode falhar várias vezes e baixar minutos depois.
+
+**Causa:** em certos vídeos o YouTube só aceita o link depois de um desafio em JavaScript. O yt-dlp precisa de um
+interpretador externo para resolvê-lo e o app não oferecia nenhum (o bot já usava o Node).
+
+- Novo `src/main/jsRuntime.js`: pergunta ao próprio yt-dlp (`-v`, linha "JS runtimes") se há interpretador aceito.
+  Usa o Node do computador se servir; senão baixa o Deno oficial para `userData/deno.exe`, conferindo o SHA-256.
+  O Node embutido no Electron 34 (20.x) não serve: o yt-dlp exige 22 ou mais novo.
+- `downloader.js`: passa `--js-runtimes` ao yt-dlp, espera o componente ficar pronto e respeita o cancelamento nessa
+  espera. Se a preparação falhar, tenta de novo no próximo download. Mensagem clara em português para o 403.
+- `main.js`: prepara o componente em segundo plano ao abrir, depois da atualização do yt-dlp.
+- Medição (14 músicas ainda não pedidas, mesma versão do yt-dlp): sem interpretador 7 deram 403; com ele, nenhuma.
+- App empacotado testado com Node, sem Node (baixou o Deno) e sem acesso ao Deno.
+
+---
+
 ## 1.1.31 / Mobile 0.5.3 — 22/12/2026 — Ícone de aleatório do player mantém os grupos juntos (NianTask #125)
 
 **Bug:** ligar o aleatório pelo ícone do player embaralhava faixa a faixa e separava as músicas dos grupos.
