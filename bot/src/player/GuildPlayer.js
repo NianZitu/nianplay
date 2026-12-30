@@ -16,6 +16,7 @@ const { shuffleArray, groupedShuffle, hasGroups } = require('../queue/grouping')
 const STREAM_URL_TTL = 3 * 60 * 60 * 1000   // YouTube audio URLs expire after ~6h
 const MAX_CONSECUTIVE_FAILURES = 3
 const MAX_STREAM_RETRIES = 2                 // fresh URL + resume when YouTube cuts the audio
+const MAX_URL_WAIT = 30 * 1000               // YouTube asks for ~3-5 s before a new URL works
 const END_TOLERANCE = 8                      // seconds before the end that still count as "finished"
 
 class GuildPlayer {
@@ -33,6 +34,7 @@ class GuildPlayer {
     this.seekOffset = 0               // playable seconds before the current resource started
     this.failures = 0
     this.loading = false
+    this._playId = 0                  // changes on every playIndex/stop: a slow load that was replaced gives up
     this.idleTimer = null
     this.aloneTimer = null
 
@@ -133,9 +135,13 @@ class GuildPlayer {
     this.index = i
     const item = this.queue[i]
     this.loading = true
+    const playId = ++this._playId
+    const replaced = () => playId !== this._playId
     try {
       await this._ensurePlayable(item)
+      if (replaced()) return
       await this._startStream(item, seek)
+      if (replaced()) return
       // `failures` is NOT reset here: a track that starts and dies right away must still count.
       // It is reset when a track plays to the end (_onTrackEnd).
       item._freshRetry = false
@@ -147,6 +153,7 @@ class GuildPlayer {
         this._onTrackEnd(this.resource).catch(e => console.error(`[${this.guild.name}] Erro ao avançar:`, e))
       }
     } catch (err) {
+      if (replaced()) return
       console.warn(`[${this.guild.name}] Falha em "${item.title}":`, err.message)
       // The audio URL may have died since it was prepared (prefetch, earlier play): one more try
       // with a fresh one before calling it a failure
@@ -162,7 +169,7 @@ class GuildPlayer {
       if (this._countFailure()) return
       return await this._advance({ fromError: true })
     } finally {
-      this.loading = false
+      if (!replaced()) this.loading = false
     }
   }
 
@@ -226,11 +233,17 @@ class GuildPlayer {
   }
 
   _ensurePlayable(item) {
-    if (this._isReady(item)) return Promise.resolve()
     if (!item._pending) {
-      item._pending = this._resolvePlayable(item).finally(() => { item._pending = null })
+      if (this._isReady(item)) return this._untilAvailable(item)
+      item._pending = this._resolvePlayable(item).then(() => this._untilAvailable(item)).finally(() => { item._pending = null })
     }
     return item._pending
+  }
+
+  // Opening a URL before the time YouTube set answers 403 (see ytdlp.availableAtOf)
+  async _untilAvailable(item) {
+    const wait = Math.min((item.streamAvailableAt || 0) - Date.now(), MAX_URL_WAIT)
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   }
 
   async _resolvePlayable(item) {
@@ -247,11 +260,11 @@ class GuildPlayer {
       item.url = found.url
       item.resolvedTitle = found.title
       if (!item.duration) item.duration = found.duration
-      if (found.streamUrl) Object.assign(item, { streamUrl: found.streamUrl, streamUrlAt: Date.now(), streamDuration: found.duration || 0, streamHeaders: found.headers || {} })
+      if (found.streamUrl) Object.assign(item, { streamUrl: found.streamUrl, streamUrlAt: Date.now(), streamDuration: found.duration || 0, streamHeaders: found.headers || {}, streamAvailableAt: found.availableAt || 0 })
     }
     if (!this._isReady(item)) {
-      const { url, duration, headers } = await ytdlp.streamInfo(item.url)
-      Object.assign(item, { streamUrl: url, streamUrlAt: Date.now(), streamDuration: duration, streamHeaders: headers })
+      const { url, duration, headers, availableAt = 0 } = await ytdlp.streamInfo(item.url)
+      Object.assign(item, { streamUrl: url, streamUrlAt: Date.now(), streamDuration: duration, streamHeaders: headers, streamAvailableAt: availableAt })
     }
   }
 
@@ -352,7 +365,7 @@ class GuildPlayer {
 
   async seek(seconds) {
     const item = this.current
-    if (!item || !item.streamUrl) return false
+    if (!item || !item.streamUrl || this.loading) return false
     const max = item.playableDuration || item.duration || 0
     const target = Math.max(0, max ? Math.min(seconds, max - 1) : seconds)
     await this._startStream(item, target)
@@ -435,6 +448,8 @@ class GuildPlayer {
   }
 
   stop() {
+    this._playId++                // a track still loading must not start after this
+    this.loading = false
     this.queue = []
     this.index = -1
     this.loop = 'off'

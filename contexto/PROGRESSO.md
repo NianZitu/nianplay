@@ -6,6 +6,19 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Bot — 30/12/2026 — Músicas falhando: o link do YouTube era aberto cedo demais (erro 403)
+
+**Relato:** o bot deixava de tocar músicas constantemente.
+**Causa:** o YouTube entrega o link do áudio, mas só o aceita ~3-5 s depois (`available_at` no JSON do yt-dlp). Quem baixa com o
+yt-dlp não percebe, porque ele espera; no bot é o ffmpeg que abre o link, e abria na hora → 403. Reproduzido no PC: na hora
+0 de 3 músicas; após a espera 3 de 3, inteiras. A retomada depois de um corte também usa link novo e caía no mesmo erro.
+**Correção:** `ytdlp.availableAtOf` → `item.streamAvailableAt`; `GuildPlayer._untilAvailable` espera antes de abrir (máx. 30 s).
+A próxima música já é preparada durante a atual, então a espera só aparece na primeira ou ao pular.
+- `_playId`: /stop ou /skip durante o carregamento cancela a faixa que estava carregando (antes ela ainda podia começar).
+Testes 27/27 (3 novos) e duas músicas reais inteiras pelo código do bot.
+
+---
+
 ## 1.1.32 — 29/12/2026 — Erro 403 ao baixar algumas músicas do YouTube
 
 **Bug:** músicas como "2023 EM UMA MÚSICA" falhavam com `HTTP Error 403: Forbidden`; outras baixavam normalmente.

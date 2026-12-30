@@ -200,3 +200,55 @@ test('a finished track resets the failure counter', async () => {
   await p.fakeEnd(200, 200, 0)
   assert.strictEqual(p.failures, 0)
 })
+
+// ── YouTube URLs that only work a few seconds after they are given out ──
+function loadPlayer() {
+  const p = new GuildPlayer({ name: 'test', id: '1' }, { onEvent: () => {} })
+  const started = []
+  p._startStream = async (it) => { started.push({ id: it.id, at: Date.now() }); p.resource = {} }
+  p.player.stop = () => {}
+  Object.defineProperty(p.player, 'state', { get: () => ({ status: 'playing' }) })
+  return { p, started }
+}
+
+test('availableAtOf: seconds from yt-dlp to ms, 0 when the URL already works', () => {
+  assert.strictEqual(ytdlp.availableAtOf({ available_at: 1000 }), 1000500)
+  assert.strictEqual(ytdlp.availableAtOf({}), 0)
+  assert.strictEqual(ytdlp.availableAtOf(null), 0)
+})
+
+test('the audio is only opened after the time YouTube set (URL that came with /play, and fresh URL)', async () => {
+  const { p, started } = loadPlayer()
+  const at = Date.now() + 150
+  p.queue = [{ ...item('a'), streamUrl: 'https://audio.test/a', streamUrlAt: Date.now(), streamAvailableAt: at }]
+  await p.playIndex(0)
+  assert.ok(started[0].at >= at - 5, 'waited for the URL of /play')
+
+  const old = ytdlp.streamInfo
+  let at2
+  ytdlp.streamInfo = async () => { at2 = Date.now() + 150; return { url: 'https://audio.test/b', duration: 200, availableAt: at2 } }
+  try {
+    p.queue.push(item('b'))
+    await p.playIndex(1)
+  } finally { ytdlp.streamInfo = old }
+  assert.ok(started[1].at >= at2 - 5, 'waited for the fresh URL')
+})
+
+test('stop or skip while a track is still waiting: the old one never starts', async () => {
+  const { p, started } = loadPlayer()
+  const waiting = id => ({ ...item(id), streamUrl: 'https://audio.test/x', streamUrlAt: Date.now(), streamAvailableAt: Date.now() + 100 })
+  p.queue = [waiting('a')]
+  const load = p.playIndex(0)
+  p.stop()
+  await load
+  await tick(150)
+  assert.deepStrictEqual(started, [])
+
+  p.queue = [waiting('a'), waiting('b')]
+  const first = p.playIndex(0)
+  const second = p.playIndex(1)
+  await Promise.all([first, second])
+  assert.deepStrictEqual(started.map(s => s.id), ['b'])
+  assert.strictEqual(p.loading, false)
+  clearTimeout(p.idleTimer)
+})

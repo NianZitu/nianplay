@@ -63,6 +63,14 @@ function audioUrlOf(data) {
   return /^https?:\/\//.test(data.url || '') ? data.url : ''
 }
 
+// When (ms) the URL starts to work. YouTube only accepts most audio URLs a few seconds after giving
+// them out; opened earlier they answer 403. yt-dlp waits by itself when it downloads, but here ffmpeg
+// opens the URL, so the player has to wait (GuildPlayer._untilAvailable). 0 = already works.
+function availableAtOf(data) {
+  const at = Number(data?.available_at) || 0
+  return at ? at * 1000 + 500 : 0
+}
+
 // Up to `limit` search results: [{ id, url, title, duration, channel }]
 async function search(query, limit = 5) {
   const data = JSON.parse(await run(['-J', '--flat-playlist', `ytsearch${limit}:${query}`]))
@@ -101,7 +109,7 @@ async function streamInfo(videoUrl) {
   const data = await info(videoUrl, { format: AUDIO_FORMAT })
   const url = audioUrlOf(data)
   if (!url) throw new Error('yt-dlp não retornou um endereço de áudio')
-  return { url, duration: Number(data.duration) || 0, headers: data.http_headers || {} }
+  return { url, duration: Number(data.duration) || 0, headers: data.http_headers || {}, availableAt: availableAtOf(data) }
 }
 
-module.exports = { run, info, audioUrlOf, search, searchMusic, streamUrl, streamInfo, AUDIO_FORMAT }
+module.exports = { run, info, audioUrlOf, availableAtOf, search, searchMusic, streamUrl, streamInfo, AUDIO_FORMAT }
