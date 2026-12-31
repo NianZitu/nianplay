@@ -82,6 +82,8 @@ public class NianNativePlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var controlObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var pendingStart: Double = 0
+    private var cutObserver: Any?       // fires at the start of each cut of the current song
+    private var skippingCut = false     // a jump over a cut is on its way
     private var wantsPlay = false
     private var lastPlaying: Bool?
 
@@ -190,7 +192,21 @@ public class NianNativePlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             artworkImage = UIImage(contentsOfFile: artURL.path)
         }
 
-        let avItem = AVPlayerItem(url: item.url)
+        // VBR .mp3 files only have a rough seek table: without precise timing the audio lands seconds
+        // away from the position shown, and cuts skip the wrong part
+        let asset = AVURLAsset(url: item.url, options: item.cuts.isEmpty
+            ? nil : [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let avItem = AVPlayerItem(asset: asset)
+        skippingCut = false
+        if let observer = cutObserver { player.removeTimeObserver(observer); cutObserver = nil }
+        if !item.cuts.isEmpty {
+            // The periodic observer is only called 4×/s: this one is exact
+            let starts = item.cuts.map { NSValue(time: CMTime(seconds: $0.start + 0.01, preferredTimescale: 600)) }
+            cutObserver = player.addBoundaryTimeObserver(forTimes: starts, queue: .main) { [weak self] in
+                guard let self = self else { return }
+                self.tick(self.currentSeconds())
+            }
+        }
         statusObservation = avItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
             DispatchQueue.main.async { self?.statusChanged(observed) }
         }
@@ -219,10 +235,13 @@ public class NianNativePlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         updateNowPlaying()
     }
 
-    private func seek(to seconds: Double) {
+    private func seek(to seconds: Double, done: (() -> Void)? = nil) {
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async { self?.updateNowPlaying() }
+            DispatchQueue.main.async {
+                done?()
+                self?.updateNowPlaying()
+            }
         }
     }
 
@@ -274,9 +293,17 @@ public class NianNativePlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func tick(_ seconds: Double) {
         guard let now = current, seconds.isFinite else { return }
         // Skip the song's cut segments (also in the background, where JS can't do it)
+        if skippingCut { return }
         if let cut = now.cuts.first(where: { seconds >= $0.start && seconds < $0.end }) {
-            let end = durationSeconds() ?? cut.end
-            seek(to: min(cut.end + 0.05, end))
+            // A cut ending less than 1 s before the end goes to the end (same rule as PlayerContext)
+            if let duration = durationSeconds(), duration - cut.end < 1 {
+                if wantsPlay { advance() }
+                return
+            }
+            skippingCut = true
+            seek(to: cut.end + 0.01) { [weak self] in
+                if self?.current?.key == now.key { self?.skippingCut = false }
+            }
             return
         }
         // The WebView is suspended in the background: don't pile up messages for it

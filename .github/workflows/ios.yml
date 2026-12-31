@@ -33,6 +33,11 @@ jobs:
           npm ci --no-audit --no-fund
           npm ci --no-audit --no-fund --prefix mobile
 
+      - name: Check exact positions in VBR .mp3 (cuts)
+        run: |
+          bash mobile/ci/make-sweep.sh "$RUNNER_TEMP/sweep.mp3"
+          swift mobile/ci/test-cuts-ios.swift "$RUNNER_TEMP/sweep.mp3"
+
       - name: Build the web layer
         run: npx vite build --config mobile/vite.config.js
 

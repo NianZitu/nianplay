@@ -33,6 +33,8 @@ function groupedShuffleOrder(queue, startIdx) {
   return [...first, ...fisherYates(all.filter(unit => unit !== first)).flat()]
 }
 
+const END_SNAP = 1   // a cut ending less than 1 s before the end goes to the end (no leftover tail)
+
 function normalizedCuts(track, duration = 0) {
   const max = Number(duration) || Number(track?.duration) || 0
   const cuts = (Array.isArray(track?.cut_segments) ? track.cut_segments : [])
@@ -40,7 +42,7 @@ function normalizedCuts(track, duration = 0) {
       start: Math.max(0, Number(seg.start) || 0),
       end: Math.max(0, Number(seg.end) || 0),
     }))
-    .map(seg => max ? { start: Math.min(seg.start, max), end: Math.min(seg.end, max) } : seg)
+    .map(seg => max ? { start: Math.min(seg.start, max), end: max - seg.end < END_SNAP ? max : seg.end } : seg)
     .filter(seg => seg.end > seg.start)
     .sort((a, b) => a.start - b.start)
 
@@ -190,7 +192,7 @@ export function PlayerProvider({ children }) {
   function skipCutSegmentIfNeeded() {
     const audio = audioRef.current
     const track = currentTrackRef.current
-    if (!audio || !track) return
+    if (!audio || !track || audio.skipsCuts) return
     const now = audio.currentTime || 0
     const cut = normalizedCuts(track, audio.duration).find(seg => now >= seg.start && now < seg.end)
     if (!cut) return

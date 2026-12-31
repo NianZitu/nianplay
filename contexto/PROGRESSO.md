@@ -6,6 +6,21 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Mobile 0.5.5 — 31/12/2026 — Cortes no ponto exato (Android e iPhone)
+
+**Bug:** o mesmo da 1.1.33 do desktop: em MP3 VBR o player saltava por estimativa e o corte pulava o trecho errado.
+Só no celular havia outro: o player nativo e o `PlayerContext` pulavam o mesmo corte, e o segundo salto podia repetir um pedaço.
+
+- Android (`NianPlaybackService.kt`): `FLAG_ENABLE_INDEX_SEEKING` no extrator de MP3 (índice exato, sem copiar o arquivo);
+  a verificação do corte acontece no início exato dele e assim que a música começa.
+- iPhone (`NianNativePlayerPlugin.swift`): `AVURLAssetPreferPreciseDurationAndTimingKey` nas músicas com cortes, observador no
+  início de cada corte e um salto por vez.
+- `nativeAudio.skipsCuts`: no aparelho só o player nativo pula. Corte que termina a menos de 1 s do fim vai até o fim.
+- Testes no CI: `CutsTest.kt` (emulador, mede o som real) e `ci/test-cuts-ios.swift` (macOS, só a precisão da posição).
+- O editor visual de cortes continua só no desktop (pedido do usuário).
+
+---
+
 ## Mobile 0.5.4 — 29/12/2026 — Android: yt-dlp atual e atualização automática (erro 403)
 
 **Problema:** o APK levava o yt-dlp de 2025.11.12 (o que vem no youtubedl-android 0.18.1) e só atualizava pelo botão.

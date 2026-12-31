@@ -151,6 +151,10 @@ export class NativeAudio extends EventTarget {
     NianNativePlayer.setUpcoming({ items }).catch(() => {})
   }
 
+  // The native player jumps over the cuts by itself (also in the background). PlayerContext must
+  // not do it too: its position is up to 250 ms old, and a second jump repeats a bit of the song.
+  get skipsCuts() { return isNative() }
+
   // ── HTMLAudioElement surface ──
   get src() { return this._url }
   set src(value) {
