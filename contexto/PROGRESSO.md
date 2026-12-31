@@ -6,6 +6,29 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## 1.1.33 — 31/12/2026 — Cortes no ponto exato e editor visual (requisito 144)
+
+**Bug:** cortes ocasionalmente caíam em momentos diferentes do definido. Causas:
+1. **Salto impreciso em MP3 VBR** (todas as músicas baixadas são VBR). O Chromium estima a posição por uma tabela de 100 pontos:
+   em um arquivo de teste de 15 min o áudio parou até 5 s fora do lugar, com `currentTime` "certo".
+2. O player mostra o tempo com os cortes descontados e o editor pedia o tempo original.
+3. `timeupdate` só vem a cada ~250 ms; editor em segundos inteiros; corte até o último segundo deixava uma sobra.
+
+**Correção**
+- `src/main/preciseAudio.js`: copia o mesmo MP3 para um contêiner MP4 (`-c copy`, sem perda), que tem índice exato. Fica em
+  `%APPDATA%\nianplay\precise-audio` (limite 1 GB, apaga os menos usados). O original não é tocado. Também calcula a forma de onda.
+- `PlayerContext`: `loadSource` toca a cópia quando a faixa tem cortes (se falhar, toca o original); temporizador no início exato do corte.
+- `utils/cuts.js`: regras de corte (saíram do PlayerContext). Corte que termina a menos de 1 s do fim vai até o fim.
+- `components/CutEditor.jsx`: barra com forma de onda no tempo ORIGINAL; clicar = ir; arrastar = novo corte; bordas = ajuste; zoom;
+  "Ouvir". Usa o player se a música é a atual, senão um áudio próprio (pausa o player e devolve ao fechar).
+  Com o editor aberto, é ele quem pula os cortes (`openCutEditor`/`closeCutEditor`).
+- A janela do Maestro só fecha pelo fundo se o clique também começou fora (arrastar podia fechá-la).
+
+**Teste** no Electron com dados separados, medindo o som real pela frequência: diferença entre o som e o tempo mostrado < 0,6 s
+(limite da medição), corte iniciado em 120,01 s para 120. O celular usa outro player e não foi alterado nem verificado.
+
+---
+
 ## Bot — 30/12/2026 — Músicas falhando: o link do YouTube era aberto cedo demais (erro 403)
 
 **Relato:** o bot deixava de tocar músicas constantemente.

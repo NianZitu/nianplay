@@ -1,5 +1,17 @@
 export const UPDATE_LOGS = [
   {
+    version: '1.1.33',
+    title: 'Cortes no ponto certo e editor visual',
+    date: '31/12/2026',
+    changes: [
+      'Os cortes agora acontecem no ponto exato. Antes, em muitos MP3, o player podia pular para alguns segundos antes ou depois do que foi marcado.',
+      'Novo editor de cortes no Painel do Maestro: a barra mostra o desenho do som, acompanha a musica tocando e leva para qualquer momento com um clique.',
+      'Marque um corte arrastando sobre a barra (ou com "Inicio aqui" e "Fim aqui"), ajuste puxando as bordas, com zoom e tempos em decimos de segundo.',
+      'O botao "Ouvir" toca o trecho em volta do corte, para conferir como ficou antes de salvar.',
+      'Se algum corte antigo foi marcado compensando o erro, ele pode precisar de um ajuste no novo editor.',
+    ],
+  },
+  {
     version: '1.1.32',
     title: 'Corrige o erro 403 ao baixar do YouTube',
     date: '29/12/2026',

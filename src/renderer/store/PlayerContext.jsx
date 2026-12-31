@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useRef, useState, useCallback, useMemo } from 'react'
 import { mediaUrl } from '../utils/covers'
+import { normalizedCuts, playableDuration, audioToPlayableTime, playableToAudioTime } from '../utils/cuts'
 
 const PlayerContext = createContext(null)
 // Progress/duration change ~4x per second while playing. They live in their own
@@ -33,62 +34,9 @@ function groupedShuffleOrder(queue, startIdx) {
   return [...first, ...fisherYates(all.filter(unit => unit !== first)).flat()]
 }
 
-function normalizedCuts(track, duration = 0) {
-  const max = Number(duration) || Number(track?.duration) || 0
-  const cuts = (Array.isArray(track?.cut_segments) ? track.cut_segments : [])
-    .map(seg => ({
-      start: Math.max(0, Number(seg.start) || 0),
-      end: Math.max(0, Number(seg.end) || 0),
-    }))
-    .map(seg => max ? { start: Math.min(seg.start, max), end: Math.min(seg.end, max) } : seg)
-    .filter(seg => seg.end > seg.start)
-    .sort((a, b) => a.start - b.start)
-
-  const merged = []
-  for (const cut of cuts) {
-    const prev = merged[merged.length - 1]
-    if (prev && cut.start <= prev.end) prev.end = Math.max(prev.end, cut.end)
-    else merged.push({ ...cut })
-  }
-  return merged
-}
-
-function playableDuration(track, audioDuration = 0) {
-  const dur = Number(audioDuration) || Number(track?.duration) || 0
-  if (!dur) return 0
-  const removed = normalizedCuts(track, dur).reduce((sum, cut) => sum + (cut.end - cut.start), 0)
-  return Math.max(0, dur - removed)
-}
-
-function audioToPlayableTime(audioTime, track, audioDuration = 0) {
-  const time = Math.max(0, Number(audioTime) || 0)
-  let removedBefore = 0
-  for (const cut of normalizedCuts(track, audioDuration)) {
-    if (time >= cut.end) {
-      removedBefore += cut.end - cut.start
-    } else if (time > cut.start) {
-      return Math.max(0, cut.start - removedBefore)
-    } else {
-      break
-    }
-  }
-  return Math.max(0, time - removedBefore)
-}
-
-function playableToAudioTime(playableTime, track, audioDuration = 0) {
-  const target = Math.max(0, Number(playableTime) || 0)
-  let cursor = 0
-  let remaining = target
-  for (const cut of normalizedCuts(track, audioDuration)) {
-    const availableBeforeCut = Math.max(0, cut.start - cursor)
-    if (remaining <= availableBeforeCut) return cursor + remaining
-    remaining -= availableBeforeCut
-    cursor = cut.end
-  }
-  const dur = Number(audioDuration) || Number(track?.duration) || 0
-  const audioTime = cursor + remaining
-  return dur ? Math.min(audioTime, dur) : audioTime
-}
+// VBR MP3 seeks land in the wrong place, so tracks with cuts play an exact copy (main/preciseAudio.js)
+const canBePrecise = track => /\.mp3$/i.test(track?.file_path || '') && Boolean(window.electron?.audio?.precise)
+const needsPrecise = track => canBePrecise(track) && track.cut_segments?.length > 0
 
 export function PlayerProvider({ children }) {
   const audioRef    = useRef(null)
@@ -111,6 +59,10 @@ export function PlayerProvider({ children }) {
   // changes when another playlist's page is just opened.
   const queueGroupedRef  = useRef(false)
   const currentTrackRef  = useRef(null)
+  const loadTokenRef     = useRef(0)      // changes on every source change: older loads give up
+  const pendingLoadRef   = useRef(null)   // { play } while the exact copy is being prepared
+  const cutTimerRef      = useRef(null)
+  const editingCutsRef   = useRef(null)   // id of the track open in the cut editor, which does the skipping
 
   const [queue,        setQueue]        = useState([])
   const [currentIdx,   setCurrentIdx]   = useState(-1)
@@ -163,11 +115,47 @@ export function PlayerProvider({ children }) {
     const audio = audioRef.current
     const track = currentTrackRef.current
     if (!audio || !track) return
+    clearTimeout(cutTimerRef.current)
+    if (editingCutsRef.current === track.id) return
     const now = audio.currentTime || 0
-    const cut = normalizedCuts(track, audio.duration).find(seg => now >= seg.start && now < seg.end)
-    if (!cut) return
+    const cuts = normalizedCuts(track, audio.duration)
+    const cut = cuts.find(seg => now >= seg.start && now < seg.end)
+    if (!cut) {
+      // timeupdate only comes every ~250 ms: aim at the exact start of the next cut
+      const wait = (cuts.find(seg => seg.start > now)?.start ?? Infinity) - now
+      if (!audio.paused && wait < 0.5) cutTimerRef.current = setTimeout(skipCutSegmentIfNeeded, Math.max(5, wait * 1000))
+      return
+    }
     const dur = audio.duration || track.duration || 0
-    audio.currentTime = dur ? Math.min(cut.end + 0.05, dur) : cut.end + 0.05
+    audio.currentTime = dur ? Math.min(cut.end + 0.01, dur) : cut.end + 0.01
+  }
+
+  // Put a track in the audio element. `at` = position in the original audio.
+  function loadSource(track, { play = true, at = 0, precise = needsPrecise(track) } = {}) {
+    const audio = audioRef.current
+    const token = ++loadTokenRef.current
+    const start = (filePath) => {
+      if (token !== loadTokenRef.current) return
+      const wantPlay = pendingLoadRef.current ? pendingLoadRef.current.play : play
+      pendingLoadRef.current = null
+      const begin = () => { if (wantPlay) audio.play().then(() => setIsPlaying(true)).catch(console.error) }
+      audio._precise = filePath !== track.file_path
+      audio.src = mediaUrl(filePath)
+      if (!at) return begin()
+      audio.addEventListener('loadedmetadata', () => {
+        if (token !== loadTokenRef.current) return
+        audio.currentTime = Math.min(at, audio.duration || at)
+        skipCutSegmentIfNeeded()
+        syncPlaybackClock()
+        begin()
+      }, { once: true })
+    }
+    pendingLoadRef.current = null
+    if (!precise) return start(track.file_path)
+    // The first time the copy takes a moment; the previous track must not keep playing meanwhile
+    pendingLoadRef.current = { play }
+    audio.pause()
+    window.electron.audio.precise(track.file_path).then(p => start(p || track.file_path), () => start(track.file_path))
   }
 
   function syncPlaybackClock() {
@@ -240,10 +228,9 @@ export function PlayerProvider({ children }) {
     currentIdxRef.current = queueIdx
     setCurrentIdx(queueIdx)
     currentTrackRef.current = track
-    audioRef.current.src = mediaUrl(track.file_path)
     if (gainNodeRef.current) gainNodeRef.current.gain.value = Math.pow(10, (track.gain || 0) / 20)
     audioRef.current.volume = volumeRef.current
-    audioRef.current.play().then(() => setIsPlaying(true)).catch(console.error)
+    loadSource(track)
   }
 
   // Advance to next, respecting shuffle order
@@ -305,14 +292,18 @@ export function PlayerProvider({ children }) {
       buildShuffleOrder(safeIdx, q.length)
     }
 
-    audioRef.current.src = mediaUrl(track.file_path)
     gain.gain.value = Math.pow(10, (track.gain || 0) / 20)
     audioRef.current.volume = volumeRef.current
-    audioRef.current.play().then(() => setIsPlaying(true)).catch(console.error)
+    loadSource(track)
   }, [])
 
   const togglePlay = useCallback(() => {
     if (!audioRef.current) return
+    if (pendingLoadRef.current) {   // still preparing the file: just change what happens after
+      pendingLoadRef.current.play = !pendingLoadRef.current.play
+      setIsPlaying(pendingLoadRef.current.play)
+      return
+    }
     if (isPlaying) {
       audioRef.current.pause()
       setIsPlaying(false)
@@ -482,16 +473,9 @@ export function PlayerProvider({ children }) {
             source.connect(gain)
             audio._connected = true
           }
-          audio.src = mediaUrl(track.file_path)
           gain.gain.value = Math.pow(10, (track.gain || 0) / 20)
           audio.volume = volumeRef.current
-          const resumeAt = Math.max(0, Number(saved.currentTime) || 0)
-          audio.addEventListener('loadedmetadata', function setResumeTimeOnce() {
-            audio.removeEventListener('loadedmetadata', setResumeTimeOnce)
-            audio.currentTime = Math.min(resumeAt, audio.duration || resumeAt)
-            skipCutSegmentIfNeeded()
-            syncPlaybackClock()
-          })
+          loadSource(track, { play: false, at: Math.max(0, Number(saved.currentTime) || 0) })
         }
       } catch {}
       finally {
@@ -545,9 +529,31 @@ export function PlayerProvider({ children }) {
       if (gainNodeRef.current) {
         gainNodeRef.current.gain.value = Math.pow(10, (current.gain || 0) / 20)
       }
+      if (needsPrecise(current)) switchToPrecise(current)   // first cut of the track that is playing
       skipCutSegmentIfNeeded()
       syncPlaybackClock()
     }
+  }, [])
+
+  // Swap the current track's file for its exact copy, keeping position and play/pause
+  function switchToPrecise(track) {
+    const audio = audioRef.current
+    if (!audio || audio._precise || pendingLoadRef.current || !canBePrecise(track)) return
+    loadSource(track, { play: !audio.paused, at: audio.currentTime, precise: true })
+  }
+
+  const getAudioElement = useCallback(() => audioRef.current, [])
+
+  // While the editor is open for the current track it decides what is skipped (unsaved cuts)
+  const openCutEditor = useCallback((track) => {
+    editingCutsRef.current = track.id
+    clearTimeout(cutTimerRef.current)
+    switchToPrecise(track)
+  }, [])
+  const closeCutEditor = useCallback(() => {
+    editingCutsRef.current = null
+    skipCutSegmentIfNeeded()
+    syncPlaybackClock()
   }, [])
 
   // Upcoming queue: tracks that will play next (in shuffled or normal order)
@@ -582,6 +588,7 @@ export function PlayerProvider({ children }) {
     groupShuffle, setGroupShuffle,
     playTrack, playNext, playQueueIndex, togglePlay, skipNext, skipPrev, seek, setVolume,
     updateQueuedTrack,
+    getAudioElement, openCutEditor, closeCutEditor,
     upcomingItems,
     gainNode: gainRef,
     audioContext: contextRef,
@@ -590,6 +597,7 @@ export function PlayerProvider({ children }) {
     upcomingTracks, upcomingItems, anchorTrack, groupsEnabled, groupShuffle,
     handleSetShuffle, setGroupsEnabled, setGroupShuffle, playTrack, playNext, playQueueIndex, togglePlay,
     skipNext, skipPrev, seek, setVolume, updateQueuedTrack,
+    getAudioElement, openCutEditor, closeCutEditor,
   ])
 
   const progressValue = useMemo(() => ({ progress, duration }), [progress, duration])

@@ -13,7 +13,7 @@ Principais funções:
 - Biblioteca local: escaneia pastas, lê metadados/capas com `music-metadata`.
 - Playlists com **grupos de sequência** (faixas que tocam juntas e em ordem, mesmo no aleatório).
 - **Equalização de playlist por LUFS**: mede loudness com ffmpeg (`ebur128`) e grava um ganho (dB) por faixa relativo a uma faixa âncora; o ganho é aplicado via Web Audio `GainNode`.
-- **Cortes de trechos** (`cut_segments`) por faixa — o player pula esses trechos e ajusta a duração exibida.
+- **Cortes de trechos** (`cut_segments`) por faixa — o player pula esses trechos e ajusta a duração exibida. Faixas com cortes tocam uma cópia de salto exato (`main/preciseAudio.js`); editor visual em `components/CutEditor.jsx`.
 - **Downloads** do YouTube (e outros sites) via `yt-dlp` + `ffmpeg-static`; busca no YouTube; resolve playlists do **Spotify** e baixa as faixas correspondentes.
 - Exporta playlist para uma playlist real no **YouTube** (OAuth com refresh token configurado pelo usuário).
 - **Conta e nuvem (Firebase Auth + Firestore)**: enviar/baixar biblioteca e playlists; publica playlists na **Comunidade**.

@@ -34,6 +34,12 @@ contextBridge.exposeInMainWorld('electron', {
     },
   },
 
+  // Cuts: file with exact seeking for a track, and its waveform (see main/preciseAudio.js)
+  audio: {
+    precise:  (filePath) => ipcRenderer.invoke('audio:precise', filePath),
+    waveform: (filePath) => ipcRenderer.invoke('audio:waveform', filePath),
+  },
+
   // Downloads
   downloader: {
     start:          (opts) => ipcRenderer.invoke('downloader:start', opts),
