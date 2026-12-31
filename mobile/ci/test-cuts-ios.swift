@@ -10,7 +10,7 @@ func seekError(precise: Bool, at: Double) throws -> Double {
     let track = asset.tracks(withMediaType: .audio)[0]
     let reader = try AVAssetReader(asset: asset)
     reader.timeRange = CMTimeRange(start: CMTime(seconds: at, preferredTimescale: 44100),
-                                   duration: CMTime(seconds: 0.4, preferredTimescale: 44100))
+                                   duration: CMTime(seconds: 0.7, preferredTimescale: 44100))
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
         AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
         AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
@@ -25,8 +25,10 @@ func seekError(precise: Bool, at: Double) throws -> Double {
         CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes, destination: &chunk)
         samples += chunk
     }
+    // The first moments after a seek are not clean (an MP3 frame needs data of the ones before it),
+    // and a single wave counted wrong means 0.5 s: measure after them
     var first = -1, last = -1, crossings = 0
-    for i in 1..<samples.count where samples[i - 1] < 0 && samples[i] >= 0 {
+    for i in 6615..<min(samples.count, 28665) where samples[i - 1] < 0 && samples[i] >= 0 {
         if first < 0 { first = i } else { crossings += 1 }
         last = i
     }

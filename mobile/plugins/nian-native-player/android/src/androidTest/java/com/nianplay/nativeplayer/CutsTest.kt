@@ -78,19 +78,24 @@ class CutsTest {
             while (System.currentTimeMillis() < limit) {
                 Thread.sleep(50)
                 synchronized(pcm) {
-                    if (rate == 0 || pcm.size() < rate * channels * 2 * 4 / 10) return@synchronized null
+                    if (rate == 0 || pcm.size() < rate * channels * 2 * 7 / 10) return@synchronized null
                     val samples = ByteBuffer.wrap(pcm.toByteArray()).order(ByteOrder.nativeOrder()).asShortBuffer()
-                    val count = rate * 4 / 10
-                    var first = -1; var last = -1; var crossings = 0
-                    for (i in 1 until count) {
-                        if (samples[(i - 1) * channels] < 0 && samples[i * channels] >= 0) {
-                            if (first < 0) first = i else crossings++
-                            last = i
+                    fun measure(from: Int, to: Int): Double {
+                        var first = -1; var last = -1; var crossings = 0
+                        for (i in from + 1 until to) {
+                            if (samples[(i - 1) * channels] < 0 && samples[i * channels] >= 0) {
+                                if (first < 0) first = i else crossings++
+                                last = i
+                            }
                         }
+                        val frequency = crossings.toDouble() * rate / (last - first)
+                        return (frequency - 300) / 5 - (first + last) / 2.0 / rate - at
                     }
-                    val frequency = crossings.toDouble() * rate / (last - first)
-                    val middle = (first + last) / 2.0 / rate
-                    (frequency - 300) / 5 - middle - at
+                    // The first moments after a seek are not clean (an MP3 frame needs data of the ones
+                    // before it), and a single wave counted wrong means 0.5 s: measure after them
+                    Log.i("NianCuts", "  at %.0f s: with the first moments %.2f, without %.2f"
+                        .format(at, measure(0, rate * 4 / 10), measure(rate * 15 / 100, rate * 65 / 100)))
+                    measure(rate * 15 / 100, rate * 65 / 100)
                 }?.let { return it }
             }
             throw AssertionError("no audio at $at s")
