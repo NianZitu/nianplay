@@ -13,6 +13,8 @@ import { canonicalUrl, youtubeVideoId, linkProblem } from '../utils/mediaUrl'
 import { usePlayer } from '../store/PlayerContext'
 import MaestroModal from '../components/MaestroModal'
 import VirtualRows from '../components/VirtualRows'
+import { useDragReorder } from '../hooks/useDragReorder'
+import { moveItem } from '../utils/cloudOrder'
 import { listCoverSrc, coverSrc } from '../utils/covers'
 
 // Flat track list is virtualized: each slot is a 58px row + 2px gap. Keep in sync with the row markup.
@@ -1257,6 +1259,16 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
     setTracks(prev => prev.map(t => t.group_id === groupId ? { ...t, group_id: null, group_position: 0 } : t))
   }
 
+  // Groups off: drag the rows to change the order of the playlist itself
+  const { drag, startDrag, rowStyle } = useDragReorder({
+    scrollRef: listScrollRef, items: tracks, rowHeight: FLAT_ROW_SLOT,
+    onMove: (from, to) => {
+      const next = moveItem(tracks, from, to).map((t, position) => ({ ...t, position }))
+      setTracks(next)
+      window.electron?.playlists.reorder(playlist.id, next.map(t => t.id))
+    },
+  })
+
   async function handleReorderGroup(groupId, orderedTrackIds) {
     if (!window.electron) return
     await window.electron.playlists.reorderGroup(playlist.id, groupId, orderedTrackIds)
@@ -1703,17 +1715,22 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
               )
             }
             const groupsMap = groups.reduce((m, g) => { m[g.id] = g; return m }, {})
+            const canDrag = !search.trim() && tracks.length > 1   // a search shows only part of the list
             return (
               <VirtualRows
+                keepIndex={drag?.from ?? null}
                 items={displayed}
                 rowHeight={FLAT_ROW_SLOT}
                 scrollRef={listScrollRef}
                 renderRow={(track, i) => {
                   const active     = currentTrack?.id === track.id
                   const trackGroup = track.group_id ? groupsMap[track.group_id] : null
+                  const dragging   = drag?.from === i
                   return (
                     // Fixed slot: 58px row + 2px gap (pb-0.5) — must equal FLAT_ROW_SLOT
-                    <div key={track.id} className="relative pb-0.5" style={{ height: FLAT_ROW_SLOT }}>
+                    <div key={track.id} data-drag-row className="relative pb-0.5" style={{ height: FLAT_ROW_SLOT, ...rowStyle(i) }}
+                      onDragStart={e => e.preventDefault()}   // the browser's own drag of the cover image
+                      onPointerDown={canDrag ? e => { if (!e.target.closest('button')) startDrag(e, i) } : undefined}>
                       {trackGroup && (
                         <div className="absolute left-0 top-1.5 bottom-2 w-0.5 rounded-full" style={{ backgroundColor: trackGroup.color }} />
                       )}
@@ -1721,8 +1738,13 @@ export default function PlaylistDetailPage({ playlist, onBack }) {
                         onDoubleClick={() => handlePlay(track)}
                         className={`flex items-center gap-3 py-2.5 h-full rounded-lg transition-colors group cursor-pointer
                           ${trackGroup ? 'pl-4 pr-3' : 'px-3'}
-                          ${active ? 'bg-brand-600/25 border border-brand-400/20 shadow-sm shadow-black/15' : 'playlist-track-row'}`}
+                          ${active ? 'bg-brand-600/25 border border-brand-400/20 shadow-sm shadow-black/15' : 'playlist-track-row'}
+                          ${dragging ? '!bg-surface-600 ring-1 ring-brand-400/50 shadow-xl shadow-black/50' : ''}`}
                       >
+                        {canDrag && (
+                          <GripVertical size={13} aria-hidden
+                            className={`shrink-0 -mr-1 cursor-grab ${dragging ? 'text-brand-400' : 'text-white/20 group-hover:text-white/45'}`} />
+                        )}
                         <div className="w-5 shrink-0 flex items-center justify-center">
                           <span className={`text-xs text-white/20 group-hover:hidden ${active ? 'hidden' : ''}`}>{i + 1}</span>
                           <button onClick={() => handlePlay(track)}

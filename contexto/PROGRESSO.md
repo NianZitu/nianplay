@@ -6,6 +6,22 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## 1.1.34 — 31/12/2026 — Ordem das playlists e arrastar com os grupos desligados (requisito 145)
+
+**Bug:** a ordem da playlist chegava trocada no celular. O envio grava `position`, mas `syncFromCloud` percorria os documentos na
+ordem do Firestore (pelo id, um hash) e pulava as faixas que já existiam, então baixar de novo não arrumava. Os grupos também.
+
+- `utils/cloudOrder.js` (compartilhado): `sortByPosition`, `sortGroups`, `mergeOrder` (o que só existe no aparelho vai para o fim).
+- `AuthContext.syncFromCloud`: no celular (`mirror`) a ordem, os grupos e os cortes da nuvem sempre valem; no PC só organiza playlists
+  criadas pelo próprio download, porque a local é a original. O envio passou a gravar `position` também nos grupos.
+- `hooks/useDragReorder.js` (compartilhado, mouse e toque) + `VirtualRows keepIndex` (a linha arrastada continua montada fora da tela).
+- `PlaylistDetailPage`: arrastar a linha na lista sem grupos (usa `playlists:reorder`, que já existia); desativado durante a busca.
+
+**Teste** com cópia dos dados reais e Firebase simulado: ordem certa em 0/7 playlists na versão antiga e 7/7 na nova, inclusive
+atualizando por cima; arrastar com mouse (Electron) e com toque (Chrome), rolagem automática até o fim, Esc e busca.
+
+---
+
 ## 1.1.33 — 31/12/2026 — Cortes no ponto exato e editor visual (requisito 144)
 
 **Bug:** cortes ocasionalmente caíam em momentos diferentes do definido. Causas:

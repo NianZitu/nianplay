@@ -1,5 +1,15 @@
 export const UPDATE_LOGS = [
   {
+    version: '1.1.34',
+    title: 'Arraste as musicas para ordenar a playlist',
+    date: '31/12/2026',
+    changes: [
+      'Com os grupos desligados, arraste as musicas da playlist para mudar a ordem. Perto da borda a lista rola sozinha; Esc cancela.',
+      '"Baixar da nuvem" agora traz as musicas e os grupos na mesma ordem da playlist original. Antes elas chegavam embaralhadas.',
+      'No celular (versao 0.5.6), basta baixar da nuvem de novo para arrumar as playlists que ja estavam fora de ordem.',
+    ],
+  },
+  {
     version: '1.1.33',
     title: 'Cortes no ponto certo e editor visual',
     date: '31/12/2026',
