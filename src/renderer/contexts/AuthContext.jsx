@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore'
 import { auth, db, trackCloudId, playlistCloudId, normalizePlaylistName } from '../firebase'
 import { urlKey, canonicalUrl } from '../utils/mediaUrl'
+import { sortByPosition, sortGroups, mergeOrder, sameOrder } from '../utils/cloudOrder'
 
 const AuthContext = createContext(null)
 const DEFAULT_PROFILE = { displayName: '', avatarDataUrl: '', frame: 'classic' }
@@ -109,6 +110,13 @@ function findTrackMatch(tracks, target) {
     (t.artist || '').toLowerCase().trim() === artist
   )
   return matches.length === 1 ? matches[0] : null
+}
+
+// Same link, or the same length: safe to take the cloud's cuts for this file
+function sameRecording(a, b) {
+  const key = urlKey(a.yt_url)
+  if (key && key === urlKey(b.yt_url)) return true
+  return Math.abs(Math.round(a.duration || 0) - Math.round(b.duration || 0)) <= 2
 }
 
 export function AuthProvider({ children }) {
@@ -257,13 +265,14 @@ export function AuthProvider({ children }) {
         // Playlist groups
         const plGroups  = await window.electron.playlists.getGroups(pl.id)
         const groupById = (plGroups || []).reduce((m, g) => { m[g.id] = g; return m }, {})
-        for (const g of (plGroups || [])) {
+        for (const [gIndex, g] of (plGroups || []).entries()) {
           const gCloudId = `g_${(g.name || '').toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '')}`
           const gRef = doc(db, 'users', user.uid, 'playlists', plId, 'groups', gCloudId)
           ops.push(batch => batch.set(gRef, {
             name:       g.name       || '',
             color:      g.color      || '',
             created_at: g.created_at || 0,
+            position:   gIndex,
           }, { merge: true }))
         }
 
@@ -359,6 +368,10 @@ export function AuthProvider({ children }) {
     if (!user) return
     setSyncStatus(s => ({ ...s, downloading: true, error: null }))
     try {
+      // The phone has no cut editor and doesn't send to the cloud: there the cloud's order and
+      // cuts always win. On a computer the local playlist is the original and isn't rearranged.
+      const mirror = Boolean(window.nianplayPlatform?.mobile)
+
       const localTracks = await window.electron.library.getTracks()
       const localUrlSet  = new Set((localTracks || []).map(t => urlKey(t.yt_url)).filter(Boolean))
       const localMetaSet = new Set((localTracks || []).map(trackKey))
@@ -372,7 +385,10 @@ export function AuthProvider({ children }) {
         const existing = findTrackMatch(localTracks || [], t)
         if (existing) {
           const mergedCuts = normalizeCutSegments(t.cut_segments)
-          const needsCutMerge = mergedCuts.length > 0 && normalizeCutSegments(existing.cut_segments).length === 0
+          const localCuts  = normalizeCutSegments(existing.cut_segments)
+          const needsCutMerge = mirror && Array.isArray(t.cut_segments) && sameRecording(existing, t)
+            ? JSON.stringify(mergedCuts) !== JSON.stringify(localCuts)     // edited or removed on the computer
+            : mergedCuts.length > 0 && localCuts.length === 0
           if (needsCutMerge || (!existing.lyrics && t.lyrics) || (!existing.yt_url && t.yt_url)) {
             mergeTrackOps.push(window.electron.library.updateTrack({
               ...existing,
@@ -434,12 +450,12 @@ export function AuthProvider({ children }) {
 
         // Fetch playlist tracks from cloud and add missing ones
         const ptSnap        = await getDocs(collection(db, 'users', user.uid, 'playlists', plDoc.id, 'tracks'))
+        const cloudPlTracks = sortByPosition(ptSnap.docs.map(d => d.data()))   // Firestore's own order is by id
         const localPlTracks = await window.electron.playlists.getTracks(localPl.id)
         const localPtKeys   = new Set((localPlTracks || []).map(trackKey))
 
         const allTracks = await window.electron.library.getTracks()
-        for (const ptDoc of ptSnap.docs) {
-          const pt  = ptDoc.data()
+        for (const pt of cloudPlTracks) {
           const key = trackKey(pt)
           if (localPtKeys.has(key)) continue
           let match = findTrackMatch(allTracks || [], pt)
@@ -482,30 +498,49 @@ export function AuthProvider({ children }) {
         if (!groupsSnap.empty) {
           const localGroups    = await window.electron.playlists.getGroups(localPl.id)
           const groupNameToId  = {}
+          const cloudGroupIds  = []
 
           // Build / reuse local groups
-          for (const gDoc of groupsSnap.docs) {
-            const g = gDoc.data()
+          for (const g of sortGroups(groupsSnap.docs.map(d => d.data()))) {
             const existing = localGroups.find(lg => (lg.name || '').toLowerCase() === (g.name || '').toLowerCase())
             if (existing) {
               groupNameToId[g.name] = existing.id
+              cloudGroupIds.push(existing.id)
             } else {
               const created = await window.electron.playlists.createGroup(localPl.id, g.name)
-              if (created?.id) groupNameToId[g.name] = created.id
+              if (created?.id) { groupNameToId[g.name] = created.id; cloudGroupIds.push(created.id) }
             }
           }
 
           // Apply group membership to local playlist tracks
           const freshPlTracks = await window.electron.playlists.getTracks(localPl.id)
-          for (const ptDoc of ptSnap.docs) {
-            const pt = ptDoc.data()
+          for (const pt of cloudPlTracks) {
             if (!pt.group_name || !(pt.group_name in groupNameToId)) continue
             const groupId  = groupNameToId[pt.group_name]
             const localMatch = findTrackMatch(freshPlTracks, pt)
-            if (localMatch && !localMatch.group_id) {
-              await window.electron.playlists.setTrackGroup(localPl.id, localMatch.id, groupId, pt.group_position ?? 0)
+            const position   = pt.group_position ?? 0
+            const outdated   = mirror && (localMatch?.group_id !== groupId || localMatch?.group_position !== position)
+            if (localMatch && (!localMatch.group_id || outdated)) {
+              await window.electron.playlists.setTrackGroup(localPl.id, localMatch.id, groupId, position)
             }
           }
+
+          if (mirror) {
+            const groupIds = (await window.electron.playlists.getGroups(localPl.id)).map(g => g.id)
+            const ordered  = mergeOrder(groupIds, cloudGroupIds)
+            if (!sameOrder(groupIds, ordered)) await window.electron.playlists.reorderGroups(localPl.id, ordered)
+          }
+        }
+
+        // ── Order of the songs ──────────────────────────────────────────────
+        // Also repairs the playlists that older versions downloaded out of order
+        if (mirror || created) {
+          const now      = await window.electron.playlists.getTracks(localPl.id)
+          const idByKey  = new Map(now.map(t => [trackKey(t), t.id]))
+          const cloudIds = cloudPlTracks.map(pt => findTrackMatch(now, pt)?.id ?? idByKey.get(trackKey(pt))).filter(Boolean)
+          const nowIds   = now.map(t => t.id)
+          const ordered  = mergeOrder(nowIds, cloudIds)
+          if (!sameOrder(nowIds, ordered)) await window.electron.playlists.reorder(localPl.id, ordered)
         }
       }
 

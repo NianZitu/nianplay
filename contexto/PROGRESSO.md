@@ -6,6 +6,26 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## Mobile 0.5.6 — 31/12/2026 — Ordem das playlists, arrastar e cortes da nuvem (requisito 145)
+
+**Bug:** a ordem da playlist chegava trocada no celular. O envio grava `position`, mas `syncFromCloud` percorria os documentos na
+ordem do Firestore (pelo id, um hash) e pulava as faixas que já existiam, então baixar de novo não arrumava. Os grupos também.
+
+- `utils/cloudOrder.js` (compartilhado): `sortByPosition`, `sortGroups`, `mergeOrder` (o que só existe no aparelho vai para o fim).
+- `AuthContext.syncFromCloud`: no celular (`mirror`) a ordem, os grupos e os cortes da nuvem sempre valem; no PC só organiza playlists
+  criadas pelo próprio download, porque a local é a original. O envio passou a gravar `position` também nos grupos.
+- `hooks/useDragReorder.js` (compartilhado, mouse e toque) + `VirtualRows keepIndex` (a linha arrastada continua montada fora da tela).
+- Alça de arrastar em cada música (`TrackRow onGrab`), só com os grupos desligados e sem busca. O celular não envia para a nuvem:
+  a ordem mudada nele vale até o próximo "Baixar da nuvem".
+- Cortes: antes o celular mantinha o corte antigo se a música já tinha um. Agora vale o do PC, inclusive quando foi removido
+  (só com o mesmo link ou duração até 2 s diferente). A fila é atualizada; a música aberta só ao tocar de novo.
+- `platform/api.js`: `playlists.reorder` e `playlists.reorderGroups`.
+
+**Teste** com cópia dos dados reais e Firebase simulado: ordem certa em 0/7 playlists na versão antiga e 7/7 na nova, inclusive
+atualizando por cima; arrastar com mouse (Electron) e com toque (Chrome), rolagem automática até o fim, Esc e busca.
+
+---
+
 ## Mobile 0.5.5 — 31/12/2026 — Cortes no ponto exato (Android e iPhone)
 
 **Bug:** o mesmo da 1.1.33 do desktop: em MP3 VBR o player saltava por estimativa e o corte pulava o trecho errado.

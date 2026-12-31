@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { MoreHorizontal, Download, ListPlus, ListEnd, ListStart, User, Trash2, MinusCircle, Plus, Check, Tag, ArrowUp, ArrowDown, ListMusic } from 'lucide-react'
+import { MoreHorizontal, Download, ListPlus, ListEnd, ListStart, User, Trash2, MinusCircle, Plus, Check, Tag, ArrowUp, ArrowDown, ListMusic, GripVertical } from 'lucide-react'
 import { usePlayer } from '../../../src/renderer/store/PlayerContext'
 import { Cover, Sheet, MenuList, VUBars, formatTime, isPlayable, trackArt, DEVICE } from './common'
 import { useLongPress, usePlaylists } from './hooks'
@@ -13,7 +13,8 @@ const SWIPE_QUEUE = 80   // px to the right that adds the song to the queue
 
 // One song in a list — a block like the desktop's playlist rows (optional number, cover, title,
 // artist, ⋯; the playing song in amber). Long press = menu. Swipe right = "Adicionar à fila" (Spotify).
-export function TrackRow({ track, onPlay, onMenu, showCover = true, groupColor = null, index = null }) {
+// onGrab: shows the handle that drags the song to another place of the playlist (useDragReorder).
+export function TrackRow({ track, onPlay, onMenu, showCover = true, groupColor = null, index = null, onGrab = null, dragging = false, style }) {
   const { currentTrack, isPlaying } = usePlayer()
   const shell = useShell()
   const active = currentTrack?.id === track.id
@@ -53,7 +54,7 @@ export function TrackRow({ track, onPlay, onMenu, showCover = true, groupColor =
   }
 
   return (
-    <div style={{ height: ROW_HEIGHT }} className="relative px-2 py-[2px]">
+    <div data-drag-row style={{ height: ROW_HEIGHT, ...style }} className="relative px-2 py-[2px]">
       {/* Revealed while swiping right */}
       <div className="absolute inset-y-[2px] left-2 rounded-xl flex items-center pl-4 bg-brand-600"
         style={{ width: Math.max(0, dx + 12), opacity: dx ? 1 : 0 }}>
@@ -66,7 +67,7 @@ export function TrackRow({ track, onPlay, onMenu, showCover = true, groupColor =
         }}
         style={{ transform: dx ? `translateX(${dx}px)` : undefined, transition: dx ? 'none' : 'transform 180ms ease-out', touchAction: 'pan-y' }}
         className={`relative h-full flex items-center gap-3 pl-2.5 pr-0.5 overflow-hidden
-          rounded-xl border ${active ? 'bg-[#352108] border-brand-400/20 shadow-sm shadow-black/15' : 'bg-[#121110] border-white/[0.05] active:bg-[#1c1a17]'} ${playable ? '' : 'opacity-45'}`}>
+          rounded-xl border ${active ? 'bg-[#352108] border-brand-400/20 shadow-sm shadow-black/15' : 'bg-[#121110] border-white/[0.05] active:bg-[#1c1a17]'} ${playable ? '' : dragging ? '[&>*]:opacity-45' : 'opacity-45'} ${dragging ? '!bg-[#2a251f] !border-brand-400/50 shadow-xl shadow-black/60' : ''}`}>
         {groupColor && <span className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full" style={{ backgroundColor: groupColor }} />}
         {index !== null && (
           <span className={`w-6 -mr-1 text-center text-xs tabular-nums shrink-0 ${active ? 'text-brand-400' : 'text-white/25'}`}>{index + 1}</span>
@@ -92,6 +93,18 @@ export function TrackRow({ track, onPlay, onMenu, showCover = true, groupColor =
           className="w-10 h-10 rounded-xl flex items-center justify-center text-white/30 active:text-white active:bg-white/8 shrink-0">
           <MoreHorizontal size={19} />
         </button>
+        {onGrab && (
+          // Its touches never reach the row (long press, swipe) nor the scroll of the list
+          <span role="button" aria-label="Arrastar para mudar a ordem"
+            onPointerDown={e => { navigator.vibrate?.(8); onGrab(e) }}
+            onTouchStart={e => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
+            onContextMenu={e => { e.preventDefault(); e.stopPropagation() }}
+            style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
+            className={`w-9 h-full -ml-1.5 flex items-center justify-center shrink-0 cursor-grab ${dragging ? 'text-brand-400' : 'text-white/25'}`}>
+            <GripVertical size={18} />
+          </span>
+        )}
       </div>
     </div>
   )

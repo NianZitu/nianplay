@@ -158,6 +158,15 @@ export default function Account() {
 
   async function download() {
     await syncFromCloud()
+    // Cuts changed on the computer also reach the songs already in the queue. The open song keeps
+    // the cuts it was loaded with until it is played again (the native player has its own copy).
+    const fresh = new Map((await window.electron.library.getTracks()).map(t => [t.id, t.cut_segments || []]))
+    for (const t of queue) {
+      const cuts = fresh.get(t.id)
+      if (cuts && t.id !== currentTrack?.id && JSON.stringify(cuts) !== JSON.stringify(t.cut_segments || [])) {
+        updateQueuedTrack({ id: t.id, cut_segments: cuts })
+      }
+    }
     notifyLibraryChanged()
   }
   useEffect(() => {
@@ -165,7 +174,7 @@ export default function Account() {
   }, [syncStatus?.lastSync])
 
   // Applies immediately: the next gain update of the current song uses the new level
-  const { currentTrack, updateQueuedTrack } = usePlayer()
+  const { currentTrack, queue, updateQueuedTrack } = usePlayer()
   const [outputGain, setOutputGain] = useState(Number(window.nianplayPlatform?.outputGain ?? 0.5))
   async function setOutput(v) {
     setOutputGain(v)

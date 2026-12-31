@@ -6,6 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, Play, Pause, Shuffle, MoreHorizontal, Search, X, Download, FolderSearch, Eye, EyeOff, HelpCircle, Pencil, Trash2, Plus, Check, Folder, FolderOpen, ChevronDown, Layers, Tag, PlusCircle, DownloadCloud, ListMusic, Music2 } from 'lucide-react'
 import { usePlayer } from '../../../../src/renderer/store/PlayerContext'
 import VirtualRows from '../../../../src/renderer/components/VirtualRows'
+import { useDragReorder } from '../../../../src/renderer/hooks/useDragReorder'
+import { moveItem } from '../../../../src/renderer/utils/cloudOrder'
 import { useLibrary, isPlayable, Sheet, Cover, MenuList, EmptyState, VUBars, DEVICE, ANDROID, IMPORT_LABEL } from '../common'
 import { TrackRow, TrackMenu, PlaylistArt, ROW_HEIGHT } from '../tracks'
 import { useDominantColor, usePlaylists } from '../hooks'
@@ -16,6 +18,9 @@ import { notifyLibraryChanged } from '../../platform/api'
 import { AllSongsArt } from './Home'
 import { YT_ENABLED, startDownload } from '../downloads'
 import { youtubeVideoId } from '../../../../src/renderer/utils/mediaUrl'
+
+// Floating bars over the list while dragging: title bar above, mini player + tabs below
+const DRAG_INSETS = { top: 60, bottom: 130 }
 
 const totalDuration = tracks => {
   const s = tracks.reduce((sum, t) => sum + (t.duration || 0), 0)
@@ -97,6 +102,17 @@ export default function Collection({ page }) {
     }
     return out
   }, [groupsOn, query, visible, groups, tracksByGroup, openGroups, page.type])
+
+  // Groups off: a handle on each song drags it to another place of the playlist
+  const canDrag = page.type === 'playlist' && !groupsOn && !query.trim() && plTracks.length > 1
+  const { drag, startDrag, rowStyle } = useDragReorder({
+    scrollRef, items: plTracks, rowHeight: ROW_HEIGHT, insets: DRAG_INSETS,
+    onMove: (from, to) => {
+      const next = moveItem(plTracks, from, to).map((t, position) => ({ ...t, position }))
+      setPlTracks(next)
+      window.electron.playlists.reorder(page.id, next.map(t => t.id))
+    },
+  })
 
   const context = page.type === 'playlist'
     ? { type: 'playlist', id: page.id, name: playlist?.name || 'Playlist' }
@@ -280,8 +296,8 @@ export default function Collection({ page }) {
           {rows.length === 0 ? (
             <CollectionEmpty page={page} hasQuery={!!query} onAdd={() => setAddOpen(true)} />
           ) : (
-            <VirtualRows items={rows} rowHeight={ROW_HEIGHT} scrollRef={scrollRef}
-              renderRow={row => row.kind === 'group' ? (
+            <VirtualRows items={rows} rowHeight={ROW_HEIGHT} scrollRef={scrollRef} keepIndex={drag?.from ?? null}
+              renderRow={(row, i) => row.kind === 'group' ? (
                 <GroupRow key={row.key} group={row.group} tracks={row.tracks} open={openGroups.has(row.group.id)}
                   current={player.currentTrack} playing={player.isPlaying}
                   onToggle={() => toggleGroup(row.group.id)} onPlay={() => playGroup(row.group)} />
@@ -291,7 +307,8 @@ export default function Collection({ page }) {
                 </div>
               ) : (
                 <TrackRow key={row.key} track={row.track} onPlay={onPlayRow} onMenu={setMenuTrack} index={row.n}
-                  groupColor={groupsOn ? groupColor[row.track.group_id] : null} />
+                  groupColor={groupsOn ? groupColor[row.track.group_id] : null}
+                  onGrab={canDrag ? e => startDrag(e, i) : null} dragging={drag?.from === i} style={rowStyle(i)} />
               )} />
           )}
         </div>

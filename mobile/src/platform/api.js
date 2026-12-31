@@ -214,6 +214,25 @@ const playlists = {
     return true
   },
 
+  // Same as the desktop's playlists:reorder — order of the whole playlist
+  reorder: async (playlistId, orderedTrackIds) => {
+    const rows = db.playlistTracks.read()
+    const at = new Map(orderedTrackIds.map((id, i) => [id, i]))
+    rows.forEach(r => { if (r.playlist_id === playlistId && at.has(r.track_id)) r.position = at.get(r.track_id) })
+    db.playlistTracks.write(rows)
+    return true
+  },
+
+  // Order of the group folders = order of the table (used by "Baixar da nuvem")
+  reorderGroups: async (playlistId, orderedGroupIds) => {
+    const groups = db.playlistGroups.read()
+    const mine = new Map(groups.filter(g => g.playlist_id === playlistId).map(g => [g.id, g]))
+    const ordered = orderedGroupIds.map(id => mine.get(id)).filter(Boolean)
+    if (ordered.length !== mine.size) return false
+    db.playlistGroups.write([...groups.filter(g => g.playlist_id !== playlistId), ...ordered])
+    return true
+  },
+
   reorderGroup: async (playlistId, groupId, orderedTrackIds) => {
     const rows = db.playlistTracks.read()
     orderedTrackIds.forEach((trackId, i) => {
