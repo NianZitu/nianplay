@@ -295,7 +295,7 @@ class GuildPlayer {
     const audioStart = cuts.length ? playableToAudio(seek, cuts) : seek
 
     this._killFfmpeg()
-    const { process: proc, stream } = createPcmStream(item.streamUrl, { audioStart, gain, cuts, headers: item.streamHeaders })
+    const { process: proc, stream } = createPcmStream(item.streamUrl, { audioStart, gain, cuts, duration: item.streamDuration || item.duration, headers: item.streamHeaders })
     this.ffmpeg = proc
 
     const resource = createAudioResource(stream, { inputType: StreamType.Raw, inlineVolume: true, metadata: item })

@@ -6,6 +6,17 @@ Cada entrada: versão, data, o que mudou, por quê, arquivos e status.
 
 ---
 
+## 2027-01-01 — Bot do Discord: músicas com corte no começo não tocavam
+
+- **Sintoma:** "Não consegui tocar X: o áudio não começou a tocar" em quase toda a playlist ("2020/2021/2022/2023 EM UMA MÚSICA").
+- **Causa:** `playableToAudio(0, cuts)` devolvia 0 quando o corte começava em 0. O ffmpeg lia e descartava o trecho cortado
+  (65 a 167 s) e, como o YouTube manda o áudio devagar, passavam os 15 s de limite. Não era cookie, 403 nem IP:
+  os 403 do log são todos de antes da atualização de 30/12 (`8639601`).
+- **Correção** (`bot/src/player/stream.js`): `playedParts` + `ffmpegArgs` abrem direto só os trechos tocados (um `-ss/-t -i` por
+  trecho, unidos com `concat`), também para cortes no meio e no fim. `buildFilters` (aselect) foi removido.
+- **Conferido:** 29 testes; áudio sintético com cortes no começo/meio/fim e seek; player real com 2020, 2021 e 2023 (antes falhavam
+  sempre, agora começam em 1 a 4 s). Não conferido: 2022 (YouTube bloqueou o PC sem cookies) e reprodução no Discord.
+
 ## 1.1.34 — 31/12/2026 — Ordem das playlists e arrastar com os grupos desligados (requisito 145)
 
 **Bug:** a ordem da playlist chegava trocada no celular. O envio grava `position`, mas `syncFromCloud` percorria os documentos na
